@@ -359,7 +359,7 @@ export function MenuExplorer({ user, suggestions, onCartChange, onOpenGenie }: P
                 onChange={(e) => setMaxEta(e.target.value)}
                 onBlur={loadList}
                 placeholder="Max min"
-                className="w-20 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs"
+                className="w-24 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs"
               />
               {cuisine !== 'All' && (
                 <button
