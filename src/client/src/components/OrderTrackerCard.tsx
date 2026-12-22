@@ -66,18 +66,18 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
-            <span className="font-display font-bold text-sm text-[#02060c]">{order.restaurant_name}</span>
+            <span className="font-display font-bold text-sm text-[#17211c]">{order.restaurant_name}</span>
             <span
               className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-full ${
                 order.status === 'CANCELLED'
                   ? 'bg-stone-100 text-stone-600'
                   : order.status === 'DELIVERED'
-                    ? 'bg-emerald-50 text-[#1ba672]'
-                    : 'bg-[#fff4ea] text-[#fc8019]'
+                    ? 'bg-emerald-50 text-[#2b6a4b]'
+                    : 'bg-[#efeae0] text-[#c4542d]'
               }`}
             >
               {order.status !== 'DELIVERED' && order.status !== 'CANCELLED' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#fc8019] animate-pulse-dot" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#c4542d] animate-pulse-dot" />
               )}
               {order.status.replace(/_/g, ' ')}
             </span>
@@ -89,11 +89,11 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
               : ''}
           </p>
         </div>
-        {order.status === 'DELIVERED' && <CheckCircle2 className="w-5 h-5 text-[#1ba672] shrink-0" />}
+        {order.status === 'DELIVERED' && <CheckCircle2 className="w-5 h-5 text-[#2b6a4b] shrink-0" />}
         {order.status === 'CANCELLED' && <XCircle className="w-5 h-5 text-stone-400 shrink-0" />}
-        {order.status === 'OUT_FOR_DELIVERY' && <Truck className="w-5 h-5 text-[#fc8019] shrink-0" />}
+        {order.status === 'OUT_FOR_DELIVERY' && <Truck className="w-5 h-5 text-[#c4542d] shrink-0" />}
         {(order.status === 'PLACED' || order.status === 'ACCEPTED' || order.status === 'PREPARING') && (
-          <PackageCheck className="w-5 h-5 text-[#fc8019] shrink-0" />
+          <PackageCheck className="w-5 h-5 text-[#c4542d] shrink-0" />
         )}
       </div>
 
@@ -106,10 +106,10 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
               <div key={stage.key} className="flex flex-col items-center text-center">
                 <div
                   className={`h-1.5 w-full rounded-full transition-colors duration-300 ${
-                    done ? 'bg-[#1ba672]' : 'bg-stone-200'
+                    done ? 'bg-[#2b6a4b]' : 'bg-stone-200'
                   } ${active ? 'animate-pulse' : ''}`}
                 />
-                <span className={`text-[10px] mt-1 font-semibold ${done ? 'text-[#02060c]' : 'text-stone-400'}`}>
+                <span className={`text-[10px] mt-1 font-semibold ${done ? 'text-[#17211c]' : 'text-stone-400'}`}>
                   {stage.label}
                 </span>
               </div>

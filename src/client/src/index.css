@@ -2,14 +2,14 @@
 
 @theme {
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Plus Jakarta Sans", "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --color-swiggy: #fc8019;
-  --color-swiggy-dark: #e56f0f;
-  --color-swiggy-soft: #fff4ea;
-  --color-veg: #1ba672;
-  --color-ink: #02060c;
-  --color-body: #282c3f;
-  --color-muted: #686b78;
+  --font-display: "Fraunces", Georgia, serif;
+  --color-porcelain: #f7f5f0;
+  --color-linen: #efeae0;
+  --color-espresso: #17211c;
+  --color-terracotta: #c4542d;
+  --color-terracotta-dark: #a64321;
+  --color-sage: #2b6a4b;
+  --color-hairline: #e4ded2;
 }
 
 html,
@@ -20,13 +20,12 @@ body,
 
 body {
   font-family: var(--font-sans);
-  background: #f4f5f7;
-  color: #282c3f;
+  background: #f7f5f0;
+  color: #17211c;
 }
 
 h1,
 h2,
-h3,
 .font-display {
   font-family: var(--font-display);
 }
@@ -37,20 +36,20 @@ dialog:modal {
   padding: 0;
   border: none;
   background: transparent;
-  max-width: min(94vw, 560px);
+  max-width: min(94vw, 620px);
   width: 100%;
 }
 
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgba(2, 6, 12, 0.5);
-  backdrop-filter: blur(4px);
+  background-color: rgba(23, 33, 28, 0.55);
+  backdrop-filter: blur(5px);
 }
 
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.85); }
+  50% { opacity: 0.4; transform: scale(0.85); }
 }
 
 .animate-pulse-dot {
@@ -62,7 +61,7 @@ dialog::backdrop {
   height: 6px;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: #d4d5d9;
+  background: #d2cabd;
   border-radius: 9999px;
 }
 .thin-scroll::-webkit-scrollbar-track {

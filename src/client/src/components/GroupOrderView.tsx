@@ -67,7 +67,7 @@ export function GroupOrderDialog({ open, user, onClose, onLoadedToCart }: ModalP
       <div className="bg-white rounded-3xl shadow-2xl border border-stone-200 overflow-hidden">
         <div className="px-6 py-4 border-b border-stone-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-[#fc8019]" />
+            <Users className="w-5 h-5 text-[#c4542d]" />
             <h1 id="group-dlg-title" className="font-display font-bold text-lg text-stone-900">Group Order</h1>
           </div>
           <button type="button" onClick={() => ref.current?.close()} aria-label="Close group order" className="p-2 rounded-xl hover:bg-stone-100 cursor-pointer">
@@ -95,16 +95,16 @@ export function GroupOrderDialog({ open, user, onClose, onLoadedToCart }: ModalP
                 type="button"
                 disabled={busy}
                 onClick={create}
-                className="w-full py-2.5 rounded-xl bg-[#fc8019] hover:bg-[#e56f0f] text-white text-sm font-semibold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-[#c4542d] hover:bg-[#a64321] text-white text-sm font-semibold cursor-pointer"
               >
                 {busy ? 'Creating…' : 'Create shareable group link'}
               </button>
             </>
           ) : (
             <div className="space-y-4">
-              <div className="rounded-xl bg-[#fff4ea] border border-orange-200 p-3 space-y-2">
+              <div className="rounded-xl bg-[#efeae0] border border-orange-200 p-3 space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#e56f0f]">{activeGroup.title}</span>
+                  <span className="font-semibold text-[#a64321]">{activeGroup.title}</span>
                   <span className="font-mono font-bold bg-white px-2 py-0.5 rounded">{activeGroup.code}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -149,7 +149,7 @@ export function GroupOrderDialog({ open, user, onClose, onLoadedToCart }: ModalP
                   type="button"
                   disabled={busy || activeGroup.items.length === 0}
                   onClick={loadIntoCart}
-                  className="px-4 py-2 rounded-xl bg-[#fc8019] hover:bg-[#e56f0f] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#c4542d] hover:bg-[#a64321] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                 >
                   Load into my cart & preview
                 </button>
@@ -213,7 +213,7 @@ export function GroupJoinPage({ code, onExit }: { code: string; onExit: () => vo
       <div className="max-w-3xl mx-auto space-y-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-[#fc8019]" />
+            <Users className="w-5 h-5 text-[#c4542d]" />
             <h1 className="font-display font-bold text-xl">{group?.title || `Group Order ${code}`}</h1>
           </div>
           <button type="button" onClick={onExit} className="text-xs font-semibold text-stone-600 hover:text-stone-900 cursor-pointer">
@@ -264,7 +264,7 @@ export function GroupJoinPage({ code, onExit }: { code: string; onExit: () => vo
                 <button
                   type="button"
                   onClick={() => pickDish(d)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#fff4ea] text-[#fc8019] hover:bg-[#fc8019] hover:text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#efeae0] text-[#c4542d] hover:bg-[#c4542d] hover:text-white text-xs font-semibold cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add
                 </button>
@@ -284,7 +284,7 @@ export function GroupJoinPage({ code, onExit }: { code: string; onExit: () => vo
                       <button
                         type="button"
                         onClick={() => pickDish(d)}
-                        className="shrink-0 ml-2 px-2 py-1 rounded-lg bg-[#fff4ea] text-[#fc8019] font-semibold cursor-pointer"
+                        className="shrink-0 ml-2 px-2 py-1 rounded-lg bg-[#efeae0] text-[#c4542d] font-semibold cursor-pointer"
                       >
                         + Add
                       </button>

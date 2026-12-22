@@ -3,9 +3,8 @@ import {
   CheckCircle2,
   KeyRound,
   Mail,
-  MapPin,
   Smartphone,
-  UtensilsCrossed,
+  Sparkles,
 } from 'lucide-react';
 import { api, setStoredToken } from '../api';
 import type { DietType, UserProfile, VerificationMeta } from '../types';
@@ -27,8 +26,8 @@ function passwordScore(pw: string): { score: number; label: string; color: strin
   if (/\d/.test(pw)) s++;
   if (/[^a-zA-Z0-9]/.test(pw)) s++;
   if (s <= 1) return { score: s, label: 'Weak', color: 'bg-rose-500' };
-  if (s <= 3) return { score: s, label: 'Fair', color: 'bg-amber-500' };
-  return { score: s, label: 'Strong', color: 'bg-[#1ba672]' };
+  if (s <= 3) return { score: s, label: 'Fair', color: 'bg-amber-600' };
+  return { score: s, label: 'Strong', color: 'bg-[#2b6a4b]' };
 }
 
 export function AuthModal({ onAuth }: Props) {
@@ -198,48 +197,47 @@ export function AuthModal({ onAuth }: Props) {
   const strength = passwordScore(view === 'forgot' ? newPassword : password);
 
   return (
-    <div className="min-h-screen bg-[#f4f5f7] flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl grid md:grid-cols-5 bg-white rounded-3xl shadow-xl shadow-stone-900/8 border border-stone-200/70 overflow-hidden">
-        {/* Swiggy-inspired orange brand hero */}
-        <div className="md:col-span-2 bg-[#fc8019] text-white p-8 flex flex-col justify-between relative overflow-hidden">
-          <div className="absolute -right-14 -bottom-14 w-56 h-56 rounded-full bg-white/10" />
-          <div className="absolute -left-10 top-24 w-28 h-28 rounded-full bg-amber-300/20" />
-          <div className="relative">
+    <div className="min-h-screen bg-[#f7f5f0] flex items-center justify-center p-4 md:p-8">
+      <div className="w-full max-w-5xl grid md:grid-cols-12 bg-white rounded-[28px] shadow-[0_24px_64px_rgba(23,33,28,0.09)] border border-[#e4ded2] overflow-hidden">
+        {/* Editorial food photograph panel */}
+        <div className="md:col-span-6 relative min-h-[260px] md:min-h-[600px] bg-[#17211c] overflow-hidden">
+          <img
+            src="/images/dining-hero.jpg"
+            alt="Curated spread of fresh Indian dishes on warm linen"
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#17211c]/90 via-[#17211c]/30 to-[#17211c]/20" />
+          <div className="absolute inset-0 p-7 md:p-10 flex flex-col justify-between text-white">
             <div className="flex items-center gap-2.5">
-              <div className="w-11 h-11 rounded-2xl bg-white text-[#fc8019] flex items-center justify-center shadow-lg">
-                <UtensilsCrossed className="w-6 h-6" />
+              <div className="w-8 h-8 rounded-full bg-white/95 text-[#17211c] flex items-center justify-center">
+                <Sparkles className="w-4 h-4 text-[#c4542d]" />
               </div>
-              <span className="font-display text-2xl font-extrabold tracking-tight">Twiggy</span>
+              <span className="font-display text-xl font-semibold tracking-tight">Twiggy Genie</span>
             </div>
-            <h1 className="mt-8 font-display text-3xl font-extrabold leading-tight">
-              Great food, delivered fast.
-            </h1>
-            <p className="mt-3 text-sm text-orange-50/95 leading-relaxed">
-              Order from top restaurants across Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune — tailored to your taste, diet, and allergies.
-            </p>
-          </div>
 
-          <div className="relative mt-8 flex flex-wrap gap-2 text-[11px] font-semibold">
-            {['🍲 Biryani', '🥞 Dosas', '🍜 Chinese', '🍨 Desserts', '🥗 Healthy'].map((pill) => (
-              <span key={pill} className="px-2.5 py-1 rounded-full bg-white/20 backdrop-blur-xs">
-                {pill}
-              </span>
-            ))}
+            <div className="space-y-3">
+              <p className="text-[11px] uppercase tracking-[0.2em] font-semibold text-amber-200/90">
+                Personal Dining Assistant
+              </p>
+              <h1 className="font-display text-3xl md:text-4xl font-semibold leading-[1.12]">
+                Describe what you feel like eating. We&apos;ll handle the rest.
+              </h1>
+              <p className="text-sm text-stone-200/90 leading-relaxed max-w-sm">
+                Tell Genie your budget, spice preference, delivery window, or allergies across 120 kitchens in 6 cities.
+              </p>
+            </div>
           </div>
-          <p className="relative mt-4 text-xs text-orange-50/90 inline-flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5" /> Delivering across 6 major cities in India
-          </p>
         </div>
 
         {/* Auth form */}
-        <div className="md:col-span-3 p-7 sm:p-8 flex flex-col justify-center">
+        <div className="md:col-span-6 p-7 sm:p-10 flex flex-col justify-center">
           {view !== 'verify_email' && (
             <div className="mb-6">
-              <h2 className="font-display text-2xl font-extrabold text-[#02060c]">
-                {view === 'login' ? 'Login' : view === 'phone' ? 'Login with OTP' : view === 'signup' ? 'Create account' : 'Reset password'}
+              <h2 className="font-display text-2xl font-semibold text-[#17211c]">
+                {view === 'login' ? 'Welcome back' : view === 'phone' ? 'Sign in with OTP' : view === 'signup' ? 'Create your dining profile' : 'Reset password'}
               </h2>
-              <p className="text-xs text-[#686b78] mt-1">
-                {view === 'signup' ? 'Already have an account? ' : 'New to Twiggy? '}
+              <p className="text-xs text-[#64695f] mt-1">
+                {view === 'signup' ? 'Already have an account? ' : 'New here? '}
                 <button
                   type="button"
                   onClick={() => {
@@ -249,13 +247,13 @@ export function AuthModal({ onAuth }: Props) {
                     setOtpCode('');
                     resetMessages();
                   }}
-                  className="font-bold text-[#fc8019] hover:underline cursor-pointer"
+                  className="font-semibold text-[#c4542d] hover:underline cursor-pointer"
                 >
                   {view === 'signup' ? 'Sign in' : 'Create an account'}
                 </button>
               </p>
 
-              <div className="mt-4 inline-flex rounded-xl bg-stone-100 p-1">
+              <div className="mt-5 inline-flex rounded-full bg-[#f7f5f0] p-1 border border-[#e4ded2]">
                 {(
                   [
                     ['login', 'Password'],
@@ -273,8 +271,8 @@ export function AuthModal({ onAuth }: Props) {
                       setOtpCode('');
                       resetMessages();
                     }}
-                    className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition cursor-pointer ${
-                      view === k ? 'bg-white text-[#02060c] shadow-sm' : 'text-[#686b78] hover:text-[#282c3f]'
+                    className={`px-4 py-1.5 text-xs font-semibold rounded-full transition cursor-pointer ${
+                      view === k ? 'bg-[#17211c] text-white' : 'text-[#64695f] hover:text-[#17211c]'
                     }`}
                   >
                     {label}
@@ -285,17 +283,17 @@ export function AuthModal({ onAuth }: Props) {
           )}
 
           {verificationMeta?.simulated_code && (
-            <div className="mb-4 rounded-xl bg-[#fff4ea] border border-orange-200 px-3.5 py-2.5 text-xs text-[#282c3f] flex items-center justify-between gap-2">
+            <div className="mb-4 rounded-2xl bg-[#efeae0] border border-[#e4ded2] px-4 py-3 text-xs text-[#17211c] flex items-center justify-between gap-2">
               <span>
-                Your one-time verification code is{' '}
-                <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-orange-300 text-[#02060c]">
+                Verification code:{' '}
+                <code className="font-mono font-bold bg-white px-2 py-0.5 rounded border border-[#d6cfc0]">
                   {verificationMeta.simulated_code}
                 </code>
               </span>
               <button
                 type="button"
                 onClick={() => setOtpCode(verificationMeta.simulated_code || '')}
-                className="shrink-0 px-2.5 py-1 rounded-lg bg-[#fc8019] text-white text-[11px] font-bold cursor-pointer"
+                className="shrink-0 px-3 py-1 rounded-full bg-[#17211c] text-white text-[11px] font-semibold cursor-pointer"
               >
                 Use code
               </button>
@@ -303,14 +301,14 @@ export function AuthModal({ onAuth }: Props) {
           )}
 
           {info && (
-            <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs px-3.5 py-2.5 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#1ba672]" />
+            <div className="mb-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 text-[#2b6a4b] text-xs px-4 py-2.5 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{info}</span>
             </div>
           )}
 
           {error && (
-            <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3.5 py-2.5">
+            <div className="mb-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs px-4 py-2.5">
               {error}
             </div>
           )}
@@ -318,19 +316,19 @@ export function AuthModal({ onAuth }: Props) {
           {view === 'login' && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#686b78] mb-1">Email address</label>
+                <label className="block text-xs font-medium text-[#5b625c] mb-1.5">Email address</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
-                  className="w-full rounded-xl border border-stone-200 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#fc8019]/30 focus:border-[#fc8019]"
+                  className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] focus:bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#c4542d]/25 focus:border-[#c4542d]"
                 />
               </div>
               <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="block text-xs font-semibold text-[#686b78]">Password</label>
+                <div className="flex justify-between items-center mb-1.5">
+                  <label className="block text-xs font-medium text-[#5b625c]">Password</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -339,7 +337,7 @@ export function AuthModal({ onAuth }: Props) {
                       setVerificationMeta(null);
                       resetMessages();
                     }}
-                    className="text-[11px] font-bold text-[#fc8019] hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-[#c4542d] hover:underline cursor-pointer"
                   >
                     Forgot password?
                   </button>
@@ -350,60 +348,60 @@ export function AuthModal({ onAuth }: Props) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full rounded-xl border border-stone-200 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#fc8019]/30 focus:border-[#fc8019]"
+                  className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] focus:bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#c4542d]/25 focus:border-[#c4542d]"
                 />
               </div>
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-[#fc8019] hover:bg-[#e56f0f] disabled:opacity-60 text-white font-bold py-3 rounded-xl uppercase tracking-wide text-xs transition shadow-md shadow-orange-500/20 cursor-pointer"
+                className="w-full bg-[#17211c] hover:bg-[#23322a] disabled:opacity-60 text-white font-semibold py-3 rounded-full text-sm transition cursor-pointer"
               >
-                {loading ? 'Signing in…' : 'Login'}
+                {loading ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
           )}
 
           {view === 'phone' && (
             <form onSubmit={otpSent ? handleVerifyPhoneOtp : handleRequestPhoneOtp} className="space-y-4">
-              <div className="flex items-center gap-2 text-xs text-[#686b78] bg-stone-50 rounded-xl p-3 border border-stone-200/70">
-                <Smartphone className="w-4 h-4 text-[#fc8019] shrink-0" />
-                <span>Enter your 10-digit mobile number to continue.</span>
+              <div className="flex items-center gap-2 text-xs text-[#5b625c] bg-[#f7f5f0] rounded-xl p-3 border border-[#e4ded2]">
+                <Smartphone className="w-4 h-4 text-[#c4542d] shrink-0" />
+                <span>Enter a 10-digit mobile number to receive a one-time code.</span>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#686b78] mb-1">Mobile number</label>
+                <label className="block text-xs font-medium text-[#5b625c] mb-1.5">Mobile number</label>
                 <input
                   required
                   disabled={otpSent}
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="9876543210"
-                  className="w-full rounded-xl border border-stone-200 px-3.5 py-3 text-sm disabled:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-[#fc8019]/30"
+                  className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] px-3.5 py-2.5 text-sm disabled:opacity-60"
                 />
               </div>
               {otpSent && (
                 <>
                   <div>
-                    <label className="block text-xs font-semibold text-[#686b78] mb-1">6-digit OTP</label>
+                    <label className="block text-xs font-medium text-[#5b625c] mb-1.5">6-digit code</label>
                     <input
                       required
                       maxLength={6}
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                       placeholder="123456"
-                      className="w-full rounded-xl border border-stone-200 px-3.5 py-3 text-sm font-mono tracking-widest"
+                      className="w-full rounded-xl border border-[#dfd9cc] px-3.5 py-2.5 text-sm font-mono tracking-widest"
                     />
                   </div>
                   <div className="grid sm:grid-cols-2 gap-3">
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="Your name (new users)"
-                      className="rounded-xl border border-stone-200 px-3 py-2.5 text-xs"
+                      placeholder="Your name (new accounts)"
+                      className="rounded-xl border border-[#dfd9cc] px-3 py-2 text-xs"
                     />
                     <select
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
-                      className="rounded-xl border border-stone-200 px-3 py-2.5 text-xs bg-white"
+                      className="rounded-xl border border-[#dfd9cc] px-3 py-2 text-xs bg-white"
                     >
                       {CITIES.map((c) => <option key={c}>{c}</option>)}
                     </select>
@@ -415,7 +413,7 @@ export function AuthModal({ onAuth }: Props) {
                   <button
                     type="button"
                     onClick={() => { setOtpSent(false); setOtpCode(''); setVerificationMeta(null); resetMessages(); }}
-                    className="px-4 py-3 rounded-xl border border-stone-200 text-xs font-semibold text-[#686b78] cursor-pointer"
+                    className="px-4 py-2.5 rounded-full border border-[#dfd9cc] text-xs font-semibold text-[#5b625c] cursor-pointer"
                   >
                     Change
                   </button>
@@ -423,9 +421,9 @@ export function AuthModal({ onAuth }: Props) {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex-1 bg-[#fc8019] hover:bg-[#e56f0f] disabled:opacity-60 text-white font-bold py-3 rounded-xl uppercase tracking-wide text-xs transition cursor-pointer"
+                  className="flex-1 bg-[#17211c] hover:bg-[#23322a] disabled:opacity-60 text-white font-semibold py-2.5 rounded-full text-sm transition cursor-pointer"
                 >
-                  {loading ? 'Please wait…' : otpSent ? 'Verify & Continue' : 'Send OTP'}
+                  {loading ? 'Please wait…' : otpSent ? 'Verify & Continue' : 'Send code'}
                 </button>
               </div>
             </form>
@@ -435,28 +433,28 @@ export function AuthModal({ onAuth }: Props) {
             <form onSubmit={handleSignup} className="space-y-3.5">
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Full name</label>
-                  <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya Nair" className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  <label className="block text-xs font-medium text-[#5b625c] mb-1">Full name</label>
+                  <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya Nair" className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Phone (optional)</label>
-                  <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="9876543210" className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  <label className="block text-xs font-medium text-[#5b625c] mb-1">Phone (optional)</label>
+                  <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="9876543210" className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] px-3 py-2 text-sm" />
                 </div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Email</label>
-                  <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  <label className="block text-xs font-medium text-[#5b625c] mb-1">Email</label>
+                  <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Password</label>
-                  <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="8+ chars, letter & digit" className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  <label className="block text-xs font-medium text-[#5b625c] mb-1">Password</label>
+                  <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="8+ chars, letter & digit" className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] px-3 py-2 text-sm" />
                   {password && (
                     <div className="mt-1 flex items-center gap-2">
-                      <div className="flex-1 h-1 rounded-full bg-stone-200 overflow-hidden">
+                      <div className="flex-1 h-1 rounded-full bg-[#e4ded2] overflow-hidden">
                         <div className={`h-full transition-all ${strength.color}`} style={{ width: `${Math.min(100, strength.score * 20)}%` }} />
                       </div>
-                      <span className="text-[10px] font-semibold text-[#686b78]">{strength.label}</span>
+                      <span className="text-[10px] font-semibold text-[#5b625c]">{strength.label}</span>
                     </div>
                   )}
                 </div>
@@ -464,33 +462,33 @@ export function AuthModal({ onAuth }: Props) {
 
               <div className="grid sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">City</label>
-                  <select value={city} onChange={(e) => setCity(e.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm bg-white">
+                  <label className="block text-xs font-medium text-[#5b625c] mb-1">City</label>
+                  <select value={city} onChange={(e) => setCity(e.target.value)} className="w-full rounded-xl border border-[#dfd9cc] px-3 py-2 text-sm bg-white">
                     {CITIES.map((c) => <option key={c}>{c}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Food preference</label>
-                  <select value={diet} onChange={(e) => setDiet(e.target.value as DietType)} className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm bg-white">
-                    <option value="veg">Pure Veg</option>
+                  <label className="block text-xs font-medium text-[#5b625c] mb-1">Diet</label>
+                  <select value={diet} onChange={(e) => setDiet(e.target.value as DietType)} className="w-full rounded-xl border border-[#dfd9cc] px-3 py-2 text-sm bg-white">
+                    <option value="veg">Vegetarian</option>
                     <option value="jain">Jain</option>
                     <option value="eggetarian">Eggetarian</option>
                     <option value="nonveg">Non-veg</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Meal budget (₹)</label>
-                  <input type="number" min={100} max={10000} value={budget} onChange={(e) => setBudget(Number(e.target.value) || 500)} className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  <label className="block text-xs font-medium text-[#5b625c] mb-1">Budget (₹)</label>
+                  <input type="number" min={100} max={10000} value={budget} onChange={(e) => setBudget(Number(e.target.value) || 500)} className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] px-3 py-2 text-sm" />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#686b78] mb-1">Delivery address (optional)</label>
-                <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={`Street, landmark in ${city}`} className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                <label className="block text-xs font-medium text-[#5b625c] mb-1">Delivery address (optional)</label>
+                <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={`Street, landmark in ${city}`} className="w-full rounded-xl border border-[#dfd9cc] bg-[#faf9f6] px-3 py-2 text-sm" />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#686b78] mb-1">Allergies to avoid</label>
+                <label className="block text-xs font-medium text-[#5b625c] mb-1.5">Allergies to avoid</label>
                 <div className="flex flex-wrap gap-1.5">
                   {ALLERGEN_OPTIONS.map((a) => {
                     const active = allergens.includes(a);
@@ -500,10 +498,10 @@ export function AuthModal({ onAuth }: Props) {
                         type="button"
                         onClick={() => toggleAllergen(a)}
                         className={`px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer ${
-                          active ? 'bg-rose-50 border-rose-300 text-rose-700' : 'bg-stone-50 border-stone-200 text-[#686b78]'
+                          active ? 'bg-rose-50 border-rose-300 text-rose-700' : 'bg-[#f7f5f0] border-[#e4ded2] text-[#5b625c]'
                         }`}
                       >
-                        {active ? '✕ ' : '+ '}{a.replace('_', ' ')}
+                        {a.replace('_', ' ')}
                       </button>
                     );
                   })}
@@ -513,22 +511,22 @@ export function AuthModal({ onAuth }: Props) {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-[#fc8019] hover:bg-[#e56f0f] disabled:opacity-60 text-white font-bold py-3 rounded-xl uppercase tracking-wide text-xs transition shadow-md shadow-orange-500/20 cursor-pointer"
+                className="w-full bg-[#17211c] hover:bg-[#23322a] disabled:opacity-60 text-white font-semibold py-3 rounded-full text-sm transition cursor-pointer"
               >
-                {loading ? 'Creating account…' : 'Continue'}
+                {loading ? 'Creating profile…' : 'Create account'}
               </button>
             </form>
           )}
 
           {view === 'verify_email' && (
             <form onSubmit={handleVerifyEmail} className="space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-[#fff4ea] text-[#fc8019] flex items-center justify-center">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-[#efeae0] text-[#c4542d] flex items-center justify-center">
                   <Mail className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="font-display font-bold text-lg text-[#02060c]">Verify your email</h2>
-                  <p className="text-xs text-[#686b78]">Enter the 6-digit code for {pendingUser?.user.email}</p>
+                  <h2 className="font-display font-semibold text-xl text-[#17211c]">Verify your email</h2>
+                  <p className="text-xs text-[#64695f]">Enter the 6-digit code sent to {pendingUser?.user.email}</p>
                 </div>
               </div>
               <input
@@ -537,21 +535,21 @@ export function AuthModal({ onAuth }: Props) {
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                 placeholder="123456"
-                className="w-full rounded-xl border border-stone-200 px-4 py-3 text-lg font-mono tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-[#fc8019]/30"
+                className="w-full rounded-xl border border-[#dfd9cc] px-4 py-3 text-lg font-mono tracking-widest text-center"
               />
               <div className="flex gap-2">
                 <button
                   type="submit"
                   disabled={loading || otpCode.length !== 6}
-                  className="flex-1 bg-[#fc8019] hover:bg-[#e56f0f] disabled:opacity-50 text-white font-bold py-3 rounded-xl uppercase text-xs cursor-pointer"
+                  className="flex-1 bg-[#17211c] hover:bg-[#23322a] disabled:opacity-50 text-white font-semibold py-3 rounded-full text-sm cursor-pointer"
                 >
-                  {loading ? 'Verifying…' : 'Verify & Order'}
+                  {loading ? 'Verifying…' : 'Verify & continue'}
                 </button>
                 <button
                   type="button"
                   disabled={loading}
                   onClick={handleResendEmail}
-                  className="px-4 py-3 rounded-xl border border-stone-200 text-xs font-semibold text-[#282c3f] cursor-pointer"
+                  className="px-5 py-3 rounded-full border border-[#dfd9cc] text-xs font-semibold text-[#17211c] cursor-pointer"
                 >
                   Resend
                 </button>
@@ -561,7 +559,7 @@ export function AuthModal({ onAuth }: Props) {
                 onClick={() => {
                   if (pendingUser) onAuth(pendingUser.user, pendingUser.token);
                 }}
-                className="w-full text-[11px] font-semibold text-[#686b78] hover:text-[#282c3f] cursor-pointer"
+                className="w-full text-xs font-medium text-[#64695f] hover:text-[#17211c] cursor-pointer"
               >
                 Skip for now
               </button>
@@ -571,11 +569,11 @@ export function AuthModal({ onAuth }: Props) {
           {view === 'forgot' && (
             <form onSubmit={handleForgotPassword} className="space-y-4">
               <div className="flex items-center gap-2">
-                <KeyRound className="w-5 h-5 text-[#fc8019]" />
-                <h2 className="font-display font-bold text-base text-[#02060c]">Reset your password</h2>
+                <KeyRound className="w-5 h-5 text-[#c4542d]" />
+                <h2 className="font-display font-semibold text-xl text-[#17211c]">Reset password</h2>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#686b78] mb-1">Email address</label>
+                <label className="block text-xs font-medium text-[#5b625c] mb-1.5">Email address</label>
                 <input
                   type="email"
                   required
@@ -583,24 +581,24 @@ export function AuthModal({ onAuth }: Props) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm disabled:bg-stone-50"
+                  className="w-full rounded-xl border border-[#dfd9cc] px-3.5 py-2.5 text-sm disabled:opacity-60"
                 />
               </div>
               {otpSent && (
                 <>
                   <div>
-                    <label className="block text-xs font-semibold text-[#686b78] mb-1">6-digit code</label>
+                    <label className="block text-xs font-medium text-[#5b625c] mb-1.5">6-digit code</label>
                     <input
                       required
                       maxLength={6}
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                       placeholder="123456"
-                      className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm font-mono tracking-widest"
+                      className="w-full rounded-xl border border-[#dfd9cc] px-3.5 py-2.5 text-sm font-mono tracking-widest"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#686b78] mb-1">New password</label>
+                    <label className="block text-xs font-medium text-[#5b625c] mb-1.5">New password</label>
                     <input
                       type="password"
                       required
@@ -608,7 +606,7 @@ export function AuthModal({ onAuth }: Props) {
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="8+ chars, letter & digit"
-                      className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm"
+                      className="w-full rounded-xl border border-[#dfd9cc] px-3.5 py-2.5 text-sm"
                     />
                   </div>
                 </>
@@ -617,14 +615,14 @@ export function AuthModal({ onAuth }: Props) {
                 <button
                   type="button"
                   onClick={() => { setView('login'); setOtpSent(false); setVerificationMeta(null); resetMessages(); }}
-                  className="px-4 py-2.5 rounded-xl border border-stone-200 text-xs font-semibold text-[#686b78] cursor-pointer"
+                  className="px-4 py-2.5 rounded-full border border-[#dfd9cc] text-xs font-semibold text-[#5b625c] cursor-pointer"
                 >
                   Back
                 </button>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex-1 bg-[#fc8019] hover:bg-[#e56f0f] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl uppercase text-xs cursor-pointer"
+                  className="flex-1 bg-[#17211c] hover:bg-[#23322a] disabled:opacity-60 text-white font-semibold py-2.5 rounded-full text-sm cursor-pointer"
                 >
                   {loading ? 'Please wait…' : otpSent ? 'Update password' : 'Send code'}
                 </button>
