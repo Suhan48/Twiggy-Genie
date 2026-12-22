@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ROOT = path.resolve(__dirname, '../..');
 
 export const CONFIG = {
+  NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: Number(process.env.PORT || 3001),
   HOST: process.env.HOST || '0.0.0.0',
   DATABASE_PATH: process.env.DATABASE_PATH
@@ -22,6 +23,23 @@ export const CONFIG = {
   HIGH_VALUE_THRESHOLD: Number(process.env.HIGH_VALUE_THRESHOLD || 2000),
   TOKEN_TTL_HOURS: Number(process.env.TOKEN_TTL_HOURS || 24 * 7),
   EVAL_TOKEN_TTL_HOURS: Number(process.env.EVAL_TOKEN_TTL_HOURS || 24),
+  COOKIE_NAME: process.env.COOKIE_NAME || 'twg_session',
+  COOKIE_SECURE: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
+  OTP_TTL_SECONDS: Number(process.env.OTP_TTL_SECONDS || 600),
+  OTP_MAX_ATTEMPTS: Number(process.env.OTP_MAX_ATTEMPTS || 5),
+  OTP_RESEND_COOLDOWN_SECONDS: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 20),
+  LOGIN_MAX_FAILURES: Number(process.env.LOGIN_MAX_FAILURES || 5),
+  LOGIN_LOCKOUT_MINUTES: Number(process.env.LOGIN_LOCKOUT_MINUTES || 15),
+  ALLOW_RATE_LIMIT_BYPASS: process.env.ALLOW_RATE_LIMIT_BYPASS === 'true',
+  SMTP_HOST: process.env.SMTP_HOST || '',
+  SMTP_PORT: Number(process.env.SMTP_PORT || 587),
+  SMTP_USER: process.env.SMTP_USER || '',
+  SMTP_PASS: process.env.SMTP_PASS || '',
+  SMTP_FROM: process.env.SMTP_FROM || 'no-reply@twiggy.local',
+  SMS_GATEWAY_URL: process.env.SMS_GATEWAY_URL || '',
+  EXPOSE_SIMULATED_OTP:
+    process.env.EXPOSE_SIMULATED_OTP !== 'false' &&
+    !(process.env.SMTP_HOST && process.env.SMS_GATEWAY_URL),
   DELIVERY_FEE: 29,
   FREE_DELIVERY_ABOVE: 399,
   TAX_RATE: 0.05,
@@ -161,3 +179,33 @@ export const CANONICAL_ALLERGENS = [
   'soy',
   'tree_nut',
 ] as const;
+
+export type PaymentMethod = 'COD' | 'UPI_SIM' | 'CARD_SIM';
+export type PaymentStatus = 'PENDING_COD' | 'AUTHORIZED_SIM' | 'PAID_SIM' | 'REFUNDED_SIM';
+
+export function getSimulationStatus(agentEngine: string) {
+  const emailReal = Boolean(CONFIG.SMTP_HOST);
+  const smsReal = Boolean(CONFIG.SMS_GATEWAY_URL);
+  const llmReal = agentEngine !== 'deterministic-planner';
+  return {
+    is_simulation_mode: true,
+    email_delivery: emailReal ? 'real-smtp' : 'simulated-inbox',
+    sms_otp_delivery: smsReal ? 'real-sms' : 'simulated-inbox',
+    order_lifecycle: 'simulated-timer',
+    payments: 'simulated-checkout',
+    weather_and_eta: 'simulated-profile',
+    agent_brain: llmReal ? `live-llm (${agentEngine})` : 'simulation-planner (deterministic-planner)',
+    demo_account_email: 'demo@twiggy.in',
+    notes: [
+      emailReal
+        ? 'Verification emails are dispatched via configured SMTP.'
+        : 'Email verification & password-reset codes are hashed in SQLite and routed to the in-app Simulated Inbox (no external SMTP configured).',
+      smsReal
+        ? 'Phone OTPs are dispatched via configured SMS gateway.'
+        : 'Phone OTP codes are hashed in SQLite and routed to the in-app Simulated Inbox (no external SMS gateway configured).',
+      'Order progress (PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED) is driven by a server-side simulator.',
+      'Checkout payments (UPI Simulated, Card Simulated, Cash on Delivery) do not charge real money.',
+      'City weather advisories and travel ETA formulas use simulated city profiles.',
+    ],
+  };
+}

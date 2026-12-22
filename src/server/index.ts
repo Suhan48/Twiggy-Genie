@@ -3,17 +3,42 @@ import fs from 'node:fs';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import { CONFIG } from './config.js';
+import { CONFIG, getSimulationStatus } from './config.js';
 import { getDb } from './db.js';
 import { seedDatabase } from './seed.js';
 import {
+  AuthError,
   authenticateEmailPassword,
+  changeUserPassword,
   createUser,
+  getAuditLogs,
+  getSimulatedInbox,
+  getUserByEmail,
+  getUserByPhone,
   issueToken,
+  issueVerificationCode,
+  listUserSessions,
+  logSecurityEvent,
+  markEmailVerified,
+  markPhoneVerified,
+  normalizePhone,
   requireAuth,
+  revokeAllUserTokens,
   revokeToken,
+  revokeTokenById,
+  updateUserPassword,
   updateUserProfile,
+  validatePasswordStrength,
+  verifyOtpCode,
 } from './auth.js';
+import {
+  clearSessionCookie,
+  createRateLimiter,
+  getClientIp,
+  securityHeaders,
+  setSessionCookie,
+  verifySameOriginForCookieAuth,
+} from './security.js';
 import {
   addGroupOrderItem,
   addToCart,
@@ -53,11 +78,36 @@ if (restCount === 0) {
 
 export function createApp(options: { selfBaseUrl?: string } = {}) {
   const app = express();
-  app.use(cors());
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+  app.use(cors({ origin: true, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
+  app.use(verifySameOriginForCookieAuth);
+
+  // Route-scoped rate limiters against brute-force & OTP flooding
+  const loginLimiter = createRateLimiter({
+    name: 'login',
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    keyFn: (req) => `${getClientIp(req)}:${String(req.body?.email || '').toLowerCase()}`,
+  });
+  const signupLimiter = createRateLimiter({
+    name: 'signup',
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+  });
+  const otpLimiter = createRateLimiter({
+    name: 'otp',
+    windowMs: 10 * 60 * 1000,
+    max: 20,
+  });
 
   // Error wrapper helper
   const handleError = (err: unknown, res: Response) => {
+    if (err instanceof AuthError) {
+      res.status(err.status).json({ error: err.code, message: err.message, details: err.details });
+      return;
+    }
     if (err instanceof GuardrailError) {
       res.status(err.status).json({ error: err.payload.code, message: err.payload.message, details: err.payload.details });
       return;
@@ -80,14 +130,16 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
                 (SELECT COUNT(*) FROM restaurants WHERE injection_detected = 1) AS flagged_injections`
       )
       .get() as Record<string, number>;
+    const engine = getActiveEngineLabel();
     res.json({
       ok: true,
       service: 'twiggy-genie',
-      engine: getActiveEngineLabel(),
+      engine,
       mcp_endpoint: '/mcp',
       high_value_threshold: CONFIG.HIGH_VALUE_THRESHOLD,
       confirmation_ttl_seconds: CONFIG.CONFIRMATION_TTL_SECONDS,
       order_sim_step_ms: CONFIG.ORDER_SIM_STEP_MS,
+      simulation_status: getSimulationStatus(engine),
       dataset: counts,
     });
   });
@@ -141,11 +193,12 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
     }
   });
 
-  // --- M1: Auth & Profile ---
+  // --- M1: Auth, Verification & Security ---
   const signupSchema = z.object({
     name: z.string().min(1).max(80),
     email: z.string().email(),
-    password: z.string().min(6).max(128),
+    phone: z.string().optional(),
+    password: z.string().min(8).max(128),
     diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional().default('veg'),
     allergens: z.array(z.string()).optional().default([]),
     city: z.string().optional().default('Bengaluru'),
@@ -153,36 +206,279 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
     default_budget: z.number().positive().optional().default(500),
   });
 
-  app.post('/api/auth/signup', (req, res) => {
+  app.post('/api/auth/signup', signupLimiter, (req, res) => {
     try {
       const body = signupSchema.parse(req.body);
+      validatePasswordStrength(body.password);
+      const emailNorm = body.email.trim().toLowerCase();
       const exists = getDb()
         .prepare('SELECT id FROM users WHERE email = ?')
-        .get(body.email.trim().toLowerCase()) as { id: string } | undefined;
+        .get(emailNorm) as { id: string } | undefined;
       if (exists) {
         res.status(409).json({ error: 'EMAIL_EXISTS', message: 'An account with this email already exists.' });
         return;
       }
-      const user = createUser(body);
-      const token = issueToken(user.id, 'web');
-      res.status(201).json({ token, user });
+      const phoneNorm = normalizePhone(body.phone);
+      if (phoneNorm) {
+        const phoneExists = getDb()
+          .prepare('SELECT id FROM users WHERE phone = ?')
+          .get(phoneNorm) as { id: string } | undefined;
+        if (phoneExists) {
+          res.status(409).json({ error: 'PHONE_IN_USE', message: 'This phone number is already registered.' });
+          return;
+        }
+      }
+      const user = createUser({ ...body, email: emailNorm, phone: phoneNorm, email_verified: false });
+      const token = issueToken(user.id, 'web-session', CONFIG.TOKEN_TTL_HOURS, { scope: 'session', req });
+      const verification = issueVerificationCode({
+        userId: user.id,
+        target: emailNorm,
+        channel: 'email',
+        purpose: 'email_verify',
+        enforceCooldown: false,
+        req,
+      });
+      logSecurityEvent({ userId: user.id, event: 'SIGNUP', severity: 'info', req, details: { city: user.city } });
+      setSessionCookie(res, token);
+      res.status(201).json({ token, user, verification });
     } catch (err) {
       handleError(err, res);
     }
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', loginLimiter, (req, res) => {
     try {
       const body = z
         .object({ email: z.string().email(), password: z.string().min(1) })
         .parse(req.body);
-      const user = authenticateEmailPassword(body.email, body.password);
-      if (!user) {
-        res.status(401).json({ error: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
+      const user = authenticateEmailPassword(body.email, body.password, req);
+      const token = issueToken(user.id, 'web-session', CONFIG.TOKEN_TTL_HOURS, { scope: 'session', req });
+      setSessionCookie(res, token);
+      res.json({ token, user });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  // Email verification (logged-in user)
+  app.post('/api/auth/resend-verification', requireAuth, otpLimiter, (req, res) => {
+    try {
+      if (!req.user!.email) {
+        res.status(400).json({ error: 'NO_EMAIL', message: 'No email address is attached to this account.' });
         return;
       }
-      const token = issueToken(user.id, 'web');
-      res.json({ token, user });
+      if (req.user!.email_verified) {
+        res.json({ already_verified: true, message: 'Email is already verified.' });
+        return;
+      }
+      const verification = issueVerificationCode({
+        userId: req.user!.id,
+        target: req.user!.email,
+        channel: 'email',
+        purpose: 'email_verify',
+        req,
+      });
+      res.json({ verification });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  app.post('/api/auth/verify-email', requireAuth, otpLimiter, (req, res) => {
+    try {
+      const body = z.object({ code: z.string().min(6).max(8) }).parse(req.body);
+      if (!req.user!.email) {
+        res.status(400).json({ error: 'NO_EMAIL', message: 'No email address is attached to this account.' });
+        return;
+      }
+      verifyOtpCode({
+        target: req.user!.email,
+        channel: 'email',
+        purpose: 'email_verify',
+        code: body.code,
+        req,
+      });
+      const updated = markEmailVerified(req.user!.id, req);
+      res.json({ user: updated, message: 'Email verified successfully.' });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  // Phone verification for signed-in user
+  app.post('/api/auth/phone/request-otp', requireAuth, otpLimiter, (req, res) => {
+    try {
+      const body = z.object({ phone: z.string().min(8).max(20) }).parse(req.body);
+      const phoneNorm = normalizePhone(body.phone)!;
+      const conflict = getDb()
+        .prepare('SELECT id FROM users WHERE phone = ? AND id != ?')
+        .get(phoneNorm, req.user!.id) as { id: string } | undefined;
+      if (conflict) {
+        res.status(409).json({ error: 'PHONE_IN_USE', message: 'This phone number is linked to another account.' });
+        return;
+      }
+      const verification = issueVerificationCode({
+        userId: req.user!.id,
+        target: phoneNorm,
+        channel: 'sms',
+        purpose: 'phone_verify',
+        req,
+      });
+      res.json({ phone: phoneNorm, verification });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  app.post('/api/auth/phone/verify', requireAuth, otpLimiter, (req, res) => {
+    try {
+      const body = z.object({ phone: z.string().min(8).max(20), code: z.string().min(6).max(8) }).parse(req.body);
+      const phoneNorm = normalizePhone(body.phone)!;
+      verifyOtpCode({
+        target: phoneNorm,
+        channel: 'sms',
+        purpose: 'phone_verify',
+        code: body.code,
+        req,
+      });
+      const updated = markPhoneVerified(req.user!.id, phoneNorm, req);
+      res.json({ user: updated, message: 'Phone number verified.' });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  // Passwordless mobile OTP sign-in (Swiggy/Zomato-style real-world UX)
+  app.post('/api/auth/otp/request', otpLimiter, (req, res) => {
+    try {
+      const body = z.object({ phone: z.string().min(8).max(20) }).parse(req.body);
+      const phoneNorm = normalizePhone(body.phone)!;
+      const existing = getUserByPhone(phoneNorm);
+      const verification = issueVerificationCode({
+        userId: existing?.id || null,
+        target: phoneNorm,
+        channel: 'sms',
+        purpose: 'phone_login',
+        req,
+      });
+      res.json({
+        phone: phoneNorm,
+        existing_user: Boolean(existing),
+        verification,
+      });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  app.post('/api/auth/otp/verify', otpLimiter, (req, res) => {
+    try {
+      const body = z
+        .object({
+          phone: z.string().min(8).max(20),
+          code: z.string().min(6).max(8),
+          name: z.string().min(1).max(80).optional(),
+          city: z.string().optional(),
+        })
+        .parse(req.body);
+      const phoneNorm = normalizePhone(body.phone)!;
+      verifyOtpCode({
+        target: phoneNorm,
+        channel: 'sms',
+        purpose: 'phone_login',
+        code: body.code,
+        req,
+      });
+      let user = getUserByPhone(phoneNorm);
+      let created = false;
+      if (!user) {
+        user = createUser({
+          name: body.name || `Twiggy User ${phoneNorm.slice(-4)}`,
+          phone: phoneNorm,
+          phone_verified: true,
+          city: body.city || 'Bengaluru',
+        });
+        created = true;
+        logSecurityEvent({ userId: user.id, event: 'SIGNUP_PHONE_OTP', severity: 'info', req, details: { phone: phoneNorm } });
+      } else {
+        user = markPhoneVerified(user.id, phoneNorm, req);
+        logSecurityEvent({ userId: user.id, event: 'LOGIN_SUCCESS', severity: 'info', req, details: { method: 'phone_otp' } });
+      }
+      const token = issueToken(user.id, 'phone-otp-session', CONFIG.TOKEN_TTL_HOURS, { scope: 'session', req });
+      setSessionCookie(res, token);
+      res.json({ token, user, created });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  // Forgot / Reset password (generic response prevents account enumeration)
+  app.post('/api/auth/forgot-password', otpLimiter, (req, res) => {
+    try {
+      const body = z.object({ email: z.string().email() }).parse(req.body);
+      const emailNorm = body.email.trim().toLowerCase();
+      const user = getUserByEmail(emailNorm);
+      let verification: ReturnType<typeof issueVerificationCode> | undefined;
+      if (user) {
+        verification = issueVerificationCode({
+          userId: user.id,
+          target: emailNorm,
+          channel: 'email',
+          purpose: 'password_reset',
+          req,
+        });
+      }
+      res.json({
+        ok: true,
+        message: 'If an account matches that email, a 6-digit password reset code has been dispatched.',
+        ...(CONFIG.EXPOSE_SIMULATED_OTP && verification ? { verification } : {}),
+      });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  app.post('/api/auth/reset-password', otpLimiter, (req, res) => {
+    try {
+      const body = z
+        .object({
+          email: z.string().email(),
+          code: z.string().min(6).max(8),
+          new_password: z.string().min(8).max(128),
+        })
+        .parse(req.body);
+      validatePasswordStrength(body.new_password);
+      const emailNorm = body.email.trim().toLowerCase();
+      verifyOtpCode({
+        target: emailNorm,
+        channel: 'email',
+        purpose: 'password_reset',
+        code: body.code,
+        req,
+      });
+      const user = getUserByEmail(emailNorm);
+      if (!user) {
+        res.status(400).json({ error: 'INVALID_REQUEST', message: 'Account not found.' });
+        return;
+      }
+      const sessionsRevoked = updateUserPassword(user.id, body.new_password, undefined, req);
+      logSecurityEvent({ userId: user.id, event: 'PASSWORD_RESET', severity: 'warn', req, details: { sessions_revoked: sessionsRevoked } });
+      res.json({ ok: true, sessions_revoked: sessionsRevoked, message: 'Password reset. All previous sessions have been revoked — please sign in.' });
+    } catch (err) {
+      handleError(err, res);
+    }
+  });
+
+  app.post('/api/auth/change-password', requireAuth, (req, res) => {
+    try {
+      const body = z
+        .object({
+          current_password: z.string().min(1),
+          new_password: z.string().min(8).max(128),
+        })
+        .parse(req.body);
+      const revoked = changeUserPassword(req.user!.id, body.current_password, body.new_password, req.bearerToken, req);
+      res.json({ ok: true, other_sessions_revoked: revoked, message: 'Password updated and other sessions revoked.' });
     } catch (err) {
       handleError(err, res);
     }
@@ -190,21 +486,73 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
 
   app.post('/api/auth/logout', requireAuth, (req, res) => {
     if (req.bearerToken) revokeToken(req.bearerToken);
+    logSecurityEvent({ userId: req.user!.id, event: 'LOGOUT', severity: 'info', req });
+    clearSessionCookie(res);
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout-all', requireAuth, (req, res) => {
+    const keepCurrent = req.body?.keep_current === true;
+    const count = revokeAllUserTokens(req.user!.id, keepCurrent ? req.bearerToken : undefined);
+    logSecurityEvent({ userId: req.user!.id, event: 'LOGOUT_ALL', severity: 'warn', req, details: { revoked: count, keep_current: keepCurrent } });
+    if (!keepCurrent) clearSessionCookie(res);
+    res.json({ ok: true, revoked: count });
   });
 
   app.get('/api/auth/me', requireAuth, (req, res) => {
     res.json({ user: req.user });
   });
 
+  app.get('/api/auth/sessions', requireAuth, (req, res) => {
+    res.json({ sessions: listUserSessions(req.user!.id, req.bearerToken) });
+  });
+
+  app.delete('/api/auth/sessions/:tokenId', requireAuth, (req, res) => {
+    const ok = revokeTokenById(req.user!.id, String(req.params.tokenId));
+    if (!ok) {
+      res.status(404).json({ error: 'NOT_FOUND', message: 'Session or token not found.' });
+      return;
+    }
+    logSecurityEvent({ userId: req.user!.id, event: 'TOKEN_REVOKED', severity: 'warn', req, details: { token_id: req.params.tokenId } });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/audit-logs', requireAuth, (req, res) => {
+    res.json({ logs: getAuditLogs(req.user!.id, 40) });
+  });
+
+  // In-app Simulated Inbox so verification emails & SMS OTPs can be inspected honestly without SMTP/SMS
+  app.get('/api/auth/simulated-inbox', requireAuth, (req, res) => {
+    res.json({
+      simulated_mode: !CONFIG.SMTP_HOST || !CONFIG.SMS_GATEWAY_URL,
+      messages: getSimulatedInbox({ userId: req.user!.id, limit: 20 }),
+    });
+  });
+
+  app.post('/api/auth/simulated-inbox/lookup', otpLimiter, (req, res) => {
+    if (!CONFIG.EXPOSE_SIMULATED_OTP) {
+      res.status(404).json({ error: 'DISABLED', message: 'Simulated inbox is disabled in real SMTP/SMS production mode.' });
+      return;
+    }
+    const target = typeof req.body?.target === 'string' ? req.body.target.trim() : '';
+    if (!target) {
+      res.status(400).json({ error: 'TARGET_REQUIRED', message: 'Provide an email or phone number.' });
+      return;
+    }
+    res.json({ simulated_mode: true, messages: getSimulatedInbox({ target, limit: 5 }) });
+  });
+
   // Issue a dedicated long-lived MCP bearer token for Claude Desktop / Cursor / MCP Inspector
   app.post('/api/auth/mcp-token', requireAuth, (req, res) => {
-    const token = issueToken(req.user!.id, 'mcp-client', 24 * 30);
-    res.status(201).json({ token, mcp_endpoint: '/mcp' });
+    const label = typeof req.body?.label === 'string' && req.body.label.trim() ? req.body.label.trim().slice(0, 40) : 'mcp-client';
+    const token = issueToken(req.user!.id, label, 24 * 30, { scope: 'mcp', req });
+    logSecurityEvent({ userId: req.user!.id, event: 'MCP_TOKEN_CREATED', severity: 'info', req, details: { label } });
+    res.status(201).json({ token, label, mcp_endpoint: '/mcp' });
   });
 
   const profilePatchSchema = z.object({
     name: z.string().min(1).max(80).optional(),
+    phone: z.string().nullable().optional(),
     diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional(),
     allergens: z.array(z.string()).optional(),
     city: z.string().optional(),
@@ -320,14 +668,22 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
           confirmation_id: z.string().min(1),
           confirm_high_value: z.boolean().optional(),
           group_code: z.string().optional(),
+          payment_method: z.enum(['COD', 'UPI_SIM', 'CARD_SIM']).optional().default('UPI_SIM'),
         })
         .parse(req.body);
-      res.status(201).json(
-        placeOrder(req.user!, body.confirmation_id, {
-          confirm_high_value: body.confirm_high_value,
-          group_code: body.group_code,
-        })
-      );
+      const order = placeOrder(req.user!, body.confirmation_id, {
+        confirm_high_value: body.confirm_high_value,
+        group_code: body.group_code,
+        payment_method: body.payment_method,
+      });
+      logSecurityEvent({
+        userId: req.user!.id,
+        event: 'ORDER_PLACED',
+        severity: 'info',
+        req,
+        details: { order_id: order.id, total: order.total, payment_method: order.payment_method },
+      });
+      res.status(201).json(order);
     } catch (err) {
       handleError(err, res);
     }
@@ -436,6 +792,7 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
       const pseudoUser = {
         id: 'guest',
         email: null,
+        phone: null,
         name: 'Guest',
         diet: group.diet_lock,
         allergens: group.allergens_lock,
@@ -444,7 +801,13 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
         lat: 0,
         lng: 0,
         default_budget: 2000,
+        email_verified: false,
+        email_verified_at: null,
+        phone_verified: false,
+        phone_verified_at: null,
         is_eval_user: false,
+        is_demo_user: false,
+        has_password: false,
         created_at: '',
       };
       if (group.restaurant_id) {

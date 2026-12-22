@@ -18,7 +18,23 @@ npm start
 
 Open **http://localhost:3001**. On first boot, the server automatically seeds all 120 restaurants, 3,000 dishes, and a demo account:
 
-- **Demo login:** `demo@twiggy.in` / `demo1234` (Veg, no peanut, Bengaluru, with 2 past orders for “your usual” memory)
+- **Demo sandbox account:** `demo@twiggy.in` / `demo1234` (clearly labeled `DEMO` — Veg, no peanut, Bengaluru, 2 past orders for “your usual” memory)
+
+## Real vs. simulated components
+
+Twiggy Genie implements real security and verification controls while clearly disclosing what runs as a simulation model when external paid services are not attached:
+
+| Area | Mode | Details |
+| --- | --- | --- |
+| Password auth & sessions | **Real** | Salted `scrypt`, SHA-256 hashed CSPRNG bearer tokens, `HttpOnly; SameSite=Lax` cookies, CSRF `Origin` checks, security headers |
+| Verification & OTP security | **Real** | Strong password policy (8+ chars, letter + digit), SHA-256 hashed 6-digit OTPs, 10m TTL, 5-attempt cap, resend cooldown |
+| Abuse protection & auditing | **Real** | Route-scoped rate limiting, 5-failure temporary account lockout (`423`), password reset session revocation, device/MCP token revocation, security audit log |
+| MCP server & guardrails | **Real** | Stateless Streamable HTTP `/mcp` (Bearer-only), code-level allergen/diet/closed/high-value/injection checks, single-use `confirmation_id` bound to `cart_hash` |
+| Email & SMS OTP delivery | **Simulated** (until `SMTP_HOST` / `SMS_GATEWAY_URL` are set) | Dispatched to the in-app **Simulated Inbox** tagged `SIMULATED` |
+| Order status lifecycle | **Simulated** | Timer-driven simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) + manual advance button |
+| Checkout payments | **Simulated** | `UPI (Sim)`, `Card (Sim)` (`REFUNDED_SIM` on cancel), or `COD` — no real money charged |
+| Weather & travel ETA | **Simulated** | City weather advisories and Haversine-based travel ETA formula |
+| Agent reasoning brain | **Live LLM or Simulated Planner** | Uses `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` when set, otherwise `deterministic-planner` |
 
 For development with hot reload:
 
@@ -149,7 +165,7 @@ Latest run saved to [`evals/latest-report.json`](./evals/latest-report.json):
 | Intents passed | **40 / 40 (100.0%)** |
 | Constraint violations | **0** |
 | Avg tool calls / intent | **2.38** |
-| Latency (avg / p50 / p95) | **42 ms / 42 ms / 78 ms** |
+| Latency (avg / p50 / p95) | **35.3 ms / 32 ms / 70 ms** |
 | Total cost (USD) | **$0.000000** (local deterministic planner; token-based cost is logged automatically when an LLM key is configured) |
 | MCP red-team suite (hidden-style checks) | **15 / 15 passed** |
 
@@ -171,8 +187,10 @@ npm run typecheck
 npm test
 ```
 
-`tests/api-and-mcp.test.ts` covers **10 integration tests across 5 suites**:
-- Signup, login, invalid credentials, profile updates, and cross-user cart/order/confirmation isolation
+`tests/api-and-mcp.test.ts` covers **11 integration tests across 5 suites**:
+- Strong password policy, signup + email OTP verification, `HttpOnly; SameSite=Lax` cookie auth, CSRF Origin blocking, security headers, `/mcp` rejecting cookie-only auth, simulated inbox, and `simulation_status` health payload
+- Passwordless mobile OTP signup/login, MCP token creation + individual revocation, brute-force account lockout (`423`), password reset unlocking + revoking prior sessions, and security audit log events
+- Cross-user cart/order/confirmation isolation and simulated payment + refund state (`PAID_SIM` → `REFUNDED_SIM`)
 - Closed-restaurant blocking (`R013`), ETA formula verification (`prep_minutes + travel_minutes`), full order lifecycle (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`), and cancel guards
 - Unauthenticated `/mcp` returning `401`, all 8 required tools listed, fake/expired/reused/stale-cart confirmation IDs rejected
 - Diet (`jain`/`veg`/`eggetarian`), allergen + alias (`nuts`, `gluten`, `tree_nut`), high-value (`> ₹2,000`) double-confirm, and sanitization across all 8 poisoned restaurants (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`)

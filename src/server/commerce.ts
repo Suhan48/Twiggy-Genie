@@ -6,6 +6,8 @@ import {
   DietType,
   ORDER_STATUS_SEQUENCE,
   OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
   resolveCity,
 } from './config.js';
 import { getDb } from './db.js';
@@ -151,6 +153,9 @@ export interface OrderDTO {
   total: number;
   delivery_address: string;
   eta_minutes: number;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  payment_ref: string | null;
   items: CartItemDTO[];
   status_history: OrderHistoryEvent[];
   group_code: string | null;
@@ -785,6 +790,9 @@ function rowToOrder(row: Record<string, unknown>): OrderDTO {
     total: Number(row.total),
     delivery_address: String(row.delivery_address),
     eta_minutes: Number(row.eta_minutes),
+    payment_method: ((row.payment_method as PaymentMethod) || 'UPI_SIM'),
+    payment_status: ((row.payment_status as PaymentStatus) || 'PAID_SIM'),
+    payment_ref: row.payment_ref ? String(row.payment_ref) : null,
     items: JSON.parse(String(row.items_json || '[]')),
     status_history: JSON.parse(String(row.status_history_json || '[]')),
     group_code: row.group_code ? String(row.group_code) : null,
@@ -890,7 +898,7 @@ export function advanceOrderStatus(user: UserProfile, orderId: string): OrderDTO
 export function placeOrder(
   user: UserProfile,
   confirmationId: string | undefined | null,
-  options: { confirm_high_value?: boolean; group_code?: string } = {}
+  options: { confirm_high_value?: boolean; group_code?: string; payment_method?: PaymentMethod } = {}
 ): OrderDTO {
   if (!confirmationId || !confirmationId.trim()) {
     throw new GuardrailError(
@@ -986,6 +994,12 @@ export function placeOrder(
   }
 
   const orderId = `ORD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const paymentMethod: PaymentMethod = options.payment_method || 'UPI_SIM';
+  const paymentStatus: PaymentStatus = paymentMethod === 'COD' ? 'PENDING_COD' : 'PAID_SIM';
+  const paymentRef =
+    paymentMethod === 'COD'
+      ? null
+      : `SIM-${paymentMethod === 'UPI_SIM' ? 'UPI' : 'CARD'}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
   const now = new Date().toISOString();
   const history: OrderHistoryEvent[] = [
     { status: 'PLACED', at: now, message: statusMessage('PLACED', cart.restaurant.name) },
@@ -1007,8 +1021,9 @@ export function placeOrder(
       INSERT INTO orders (
         id, user_id, restaurant_id, restaurant_name, confirmation_id, status,
         subtotal, delivery_fee, tax, total, delivery_address, eta_minutes,
+        payment_method, payment_status, payment_ref,
         items_json, status_history_json, group_code, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'PLACED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, 'PLACED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       orderId,
       user.id,
@@ -1021,6 +1036,9 @@ export function placeOrder(
       cart.total,
       user.address,
       cart.eta_minutes,
+      paymentMethod,
+      paymentStatus,
+      paymentRef,
       JSON.stringify(cart.items),
       JSON.stringify(history),
       options.group_code || null,
@@ -1105,12 +1123,14 @@ export function cancelOrder(user: UserProfile, orderId: string, reason?: string)
       message: reason ? `Cancelled: ${reason}` : 'Order cancelled by user.',
     },
   ];
+  const nextPayStatus: PaymentStatus =
+    order.payment_status === 'PAID_SIM' ? 'REFUNDED_SIM' : order.payment_status;
   getDb()
     .prepare(`
-      UPDATE orders SET status = 'CANCELLED', status_history_json = ?, eta_minutes = 0, updated_at = ?
+      UPDATE orders SET status = 'CANCELLED', payment_status = ?, status_history_json = ?, eta_minutes = 0, updated_at = ?
       WHERE id = ?
     `)
-    .run(JSON.stringify(history), now, order.id);
+    .run(nextPayStatus, JSON.stringify(history), now, order.id);
 
   const updated = trackOrder(user, order.id);
   orderEvents.emit(`order:${order.id}`, updated);

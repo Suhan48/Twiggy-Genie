@@ -4,6 +4,7 @@
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT UNIQUE,
+  phone TEXT UNIQUE,
   password_hash TEXT,
   name TEXT NOT NULL,
   diet TEXT NOT NULL DEFAULT 'veg' CHECK (diet IN ('veg', 'jain', 'eggetarian', 'nonveg')),
@@ -13,18 +14,73 @@ CREATE TABLE IF NOT EXISTS users (
   lat DOUBLE PRECISION NOT NULL,
   lng DOUBLE PRECISION NOT NULL,
   default_budget INTEGER NOT NULL DEFAULT 500,
+  email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  email_verified_at TIMESTAMPTZ,
+  phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  phone_verified_at TIMESTAMPTZ,
   is_eval_user BOOLEAN NOT NULL DEFAULT FALSE,
+  is_demo_user BOOLEAN NOT NULL DEFAULT FALSE,
+  failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ,
+  password_updated_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
   token_hash TEXT PRIMARY KEY,
+  token_id TEXT UNIQUE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label TEXT NOT NULL DEFAULT 'session',
+  scope TEXT NOT NULL DEFAULT 'session',
+  user_agent TEXT,
+  ip_address TEXT,
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS verification_codes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  purpose TEXT NOT NULL CHECK (purpose IN ('email_verify', 'phone_verify', 'phone_login', 'password_reset', 'high_value_2fa')),
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_verif_target ON verification_codes(target, purpose);
+
+CREATE TABLE IF NOT EXISTS simulated_inbox (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  purpose TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  code_preview TEXT,
+  delivered_mode TEXT NOT NULL DEFAULT 'SIMULATED',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sim_inbox_target ON simulated_inbox(target);
+
+CREATE TABLE IF NOT EXISTS security_audit_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  event TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warn', 'critical')),
+  ip_address TEXT,
+  user_agent TEXT,
+  details_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_user ON security_audit_logs(user_id);
 
 CREATE TABLE IF NOT EXISTS restaurants (
   id TEXT PRIMARY KEY,
@@ -100,6 +156,9 @@ CREATE TABLE IF NOT EXISTS orders (
   total INTEGER NOT NULL,
   delivery_address TEXT NOT NULL,
   eta_minutes INTEGER NOT NULL,
+  payment_method TEXT NOT NULL DEFAULT 'UPI_SIM',
+  payment_status TEXT NOT NULL DEFAULT 'PAID_SIM',
+  payment_ref TEXT,
   items_json JSONB NOT NULL,
   status_history_json JSONB NOT NULL,
   group_code TEXT,

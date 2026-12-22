@@ -3,6 +3,7 @@ export type DietType = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
 export interface UserProfile {
   id: string;
   email: string | null;
+  phone: string | null;
   name: string;
   diet: DietType;
   allergens: string[];
@@ -11,7 +12,66 @@ export interface UserProfile {
   lat: number;
   lng: number;
   default_budget: number;
+  email_verified: boolean;
+  email_verified_at: string | null;
+  phone_verified: boolean;
+  phone_verified_at: string | null;
   is_eval_user: boolean;
+  is_demo_user: boolean;
+  has_password: boolean;
+}
+
+export interface SimulationStatus {
+  is_simulation_mode: boolean;
+  email_delivery: string;
+  sms_otp_delivery: string;
+  order_lifecycle: string;
+  payments: string;
+  weather_and_eta: string;
+  agent_brain: string;
+  demo_account_email: string;
+  notes: string[];
+}
+
+export interface VerificationMeta {
+  id: string;
+  expires_at: string;
+  delivered_mode: 'REAL' | 'SIMULATED';
+  simulated_code?: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  label: string;
+  scope: string;
+  user_agent: string | null;
+  ip_address: string | null;
+  last_used_at: string | null;
+  created_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  event: string;
+  severity: 'info' | 'warn' | 'critical';
+  ip_address: string | null;
+  user_agent: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SimulatedInboxMessage {
+  id: string;
+  target: string;
+  channel: 'email' | 'sms';
+  purpose: string;
+  subject: string;
+  body: string;
+  code_preview: string | null;
+  delivered_mode: string;
+  created_at: string;
 }
 
 export interface Dish {
@@ -118,6 +178,9 @@ export type OrderStatus =
   | 'DELIVERED'
   | 'CANCELLED';
 
+export type PaymentMethod = 'COD' | 'UPI_SIM' | 'CARD_SIM';
+export type PaymentStatus = 'PENDING_COD' | 'AUTHORIZED_SIM' | 'PAID_SIM' | 'REFUNDED_SIM';
+
 export interface Order {
   id: string;
   user_id: string;
@@ -131,6 +194,9 @@ export interface Order {
   total: number;
   delivery_address: string;
   eta_minutes: number;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  payment_ref: string | null;
   items: CartItem[];
   status_history: Array<{ status: OrderStatus; at: string; message: string }>;
   group_code: string | null;

@@ -24,8 +24,11 @@ flowchart LR
 The default zero-config runtime uses Node's built-in `node:sqlite` (`WAL` mode, foreign keys on). `schema.postgres.sql` defines the exact same relational schema for Neon or Supabase Postgres deployments.
 
 Key tables:
-- `users`: stores `diet` (`veg` | `jain` | `eggetarian` | `nonveg`), normalized `allergens` JSON array, `city`, `address`, `lat`, `lng`, `default_budget`, and `scrypt` password hash (nullable for eval users).
-- `auth_tokens`: stores only SHA-256 hashes of opaque CSPRNG bearer tokens (`twg_...`) with expiration timestamps, enabling immediate revocation.
+- `users`: stores `diet` (`veg` | `jain` | `eggetarian` | `nonveg`), normalized `allergens` JSON array, `city`, `address`, `lat`, `lng`, `default_budget`, `phone`, `email_verified`/`phone_verified` timestamps, `is_demo_user`, `failed_login_attempts`, `locked_until`, and `scrypt` password hash (nullable for eval/phone-OTP users).
+- `auth_tokens`: stores only SHA-256 hashes of opaque CSPRNG bearer tokens (`twg_...`) with `token_id`, `scope` (`session` | `mcp` | `eval`), `user_agent`, `ip_address`, `last_used_at`, `revoked_at`, and expiration timestamps for per-device/token revocation.
+- `verification_codes`: stores SHA-256 hashed 6-digit OTPs scoped to `(purpose, target)` with `attempts`, `max_attempts`, `expires_at`, and `consumed_at` for email verification, phone verification, passwordless login, and password reset.
+- `simulated_inbox`: transparent dev/simulation store for verification emails and SMS OTPs whenever external `SMTP_HOST` / `SMS_GATEWAY_URL` are unconfigured.
+- `security_audit_logs`: records signups, logins, failed logins, lockouts, verifications, password resets, MCP token issuance/revocation, and placed orders.
 - `restaurants`: preserves dataset IDs (`R001`–`R120`), stores both `raw_description` (audit trail) and sanitized `description`, plus `injection_detected`.
 - `dishes`: preserves dataset IDs (`D0001`–`D3000`) with `veg_type`, `jain_friendly`, `spice_level`, normalized `allergens`, `price`, `prep_minutes`, and `rating`.
 - `cart_items`: composite PK `(user_id, dish_id)` enforcing strict per-user cart isolation and single-restaurant consistency.

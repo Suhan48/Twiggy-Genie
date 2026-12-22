@@ -76,22 +76,92 @@ after(async () => {
 });
 
 describe('M1 Auth, Eval Token & Per-User Isolation', () => {
-  it('supports signup, login, profile update, and rejects bad passwords', async () => {
-    const signup = await jsonReq('/api/auth/signup', {
+  it('supports strong signup, email OTP verification, HttpOnly cookies, CSRF guard, and bad password checks', async () => {
+    // Weak password rejected
+    const weak = await jsonReq('/api/auth/signup', {
       method: 'POST',
+      body: JSON.stringify({
+        name: 'Weak User',
+        email: 'weak@twiggy.in',
+        password: 'short',
+      }),
+    });
+    assert.equal(weak.status, 400);
+
+    const signupResp = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: 'Test User',
         email: 'unit@twiggy.in',
-        password: 'password123',
+        password: 'Password123',
         diet: 'jain',
         allergens: ['peanuts', 'shellfish'],
         city: 'Mumbai',
         default_budget: 450,
       }),
     });
-    assert.equal(signup.status, 201);
-    assert.equal(signup.data.user.diet, 'jain');
-    assert.deepEqual(signup.data.user.allergens, ['peanut', 'shellfish']);
+    assert.equal(signupResp.status, 201);
+    const setCookie = signupResp.headers.get('set-cookie') || '';
+    assert.ok(setCookie.includes('HttpOnly'), 'Session cookie must be HttpOnly');
+    assert.ok(setCookie.includes('SameSite=Lax'), 'Session cookie must be SameSite=Lax');
+    assert.equal(signupResp.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(signupResp.headers.get('x-frame-options'), 'DENY');
+    assert.ok(signupResp.headers.get('content-security-policy'));
+
+    const signupData = await signupResp.json();
+    assert.equal(signupData.user.diet, 'jain');
+    assert.deepEqual(signupData.user.allergens, ['peanut', 'shellfish']);
+    assert.equal(signupData.user.email_verified, false);
+    assert.equal(signupData.verification.delivered_mode, 'SIMULATED');
+    const code = signupData.verification.simulated_code as string;
+    assert.match(code, /^\d{6}$/);
+
+    // Wrong OTP fails
+    const badOtp = await jsonReq('/api/auth/verify-email', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${signupData.token}` },
+      body: JSON.stringify({ code: code === '000000' ? '111111' : '000000' }),
+    });
+    assert.equal(badOtp.status, 400);
+
+    // Correct OTP verifies email
+    const okOtp = await jsonReq('/api/auth/verify-email', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${signupData.token}` },
+      body: JSON.stringify({ code }),
+    });
+    assert.equal(okOtp.status, 200);
+    assert.equal(okOtp.data.user.email_verified, true);
+
+    // Simulated inbox records the email
+    const inbox = await jsonReq('/api/auth/simulated-inbox', {
+      headers: { Authorization: `Bearer ${signupData.token}` },
+    });
+    assert.equal(inbox.status, 200);
+    assert.ok(inbox.data.messages.length >= 1);
+    assert.equal(inbox.data.messages[0].delivered_mode, 'SIMULATED');
+
+    // Cookie-only auth works on /api/auth/me
+    const cookieHeader = setCookie.split(';')[0];
+    const meCookie = await jsonReq('/api/auth/me', { headers: { Cookie: cookieHeader } });
+    assert.equal(meCookie.status, 200);
+
+    // Cross-origin cookie POST blocked by CSRF Origin guard
+    const csrfBlocked = await jsonReq('/api/profile', {
+      method: 'PATCH',
+      headers: { Cookie: cookieHeader, Origin: 'https://evil.example.com' },
+      body: JSON.stringify({ name: 'Hacker' }),
+    });
+    assert.equal(csrfBlocked.status, 403);
+
+    // /mcp strictly rejects cookie-only auth (Bearer required)
+    const mcpCookieOnly = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    assert.equal(mcpCookieOnly.status, 401);
 
     const badLogin = await jsonReq('/api/auth/login', {
       method: 'POST',
@@ -101,10 +171,133 @@ describe('M1 Auth, Eval Token & Per-User Isolation', () => {
 
     const okLogin = await jsonReq('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: 'unit@twiggy.in', password: 'password123' }),
+      body: JSON.stringify({ email: 'unit@twiggy.in', password: 'Password123' }),
     });
     assert.equal(okLogin.status, 200);
     assert.ok(okLogin.data.token);
+
+    // /api/health exposes honest simulation_status
+    const health = await jsonReq('/api/health');
+    assert.equal(health.data.simulation_status.is_simulation_mode, true);
+    assert.equal(health.data.simulation_status.email_delivery, 'simulated-inbox');
+  });
+
+  it('supports phone OTP login, session revocation, password reset revocation, and brute-force lockout', async () => {
+    // Passwordless mobile OTP signup + login
+    const reqOtp = await jsonReq('/api/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '9876501234' }),
+    });
+    assert.equal(reqOtp.status, 200);
+    assert.equal(reqOtp.data.phone, '+919876501234');
+    const otpVerify = await jsonReq('/api/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        phone: '9876501234',
+        code: reqOtp.data.verification.simulated_code,
+        name: 'Meera Phone',
+        city: 'Chennai',
+      }),
+    });
+    assert.equal(otpVerify.status, 200);
+    assert.equal(otpVerify.data.created, true);
+    assert.equal(otpVerify.data.user.phone_verified, true);
+
+    // Create dedicated MCP token, list sessions, revoke MCP token, verify /mcp rejects it
+    const mcpTok = await jsonReq('/api/auth/mcp-token', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${otpVerify.data.token}` },
+      body: JSON.stringify({ label: 'Cursor Test' }),
+    });
+    assert.equal(mcpTok.status, 201);
+
+    const sessions = await jsonReq('/api/auth/sessions', {
+      headers: { Authorization: `Bearer ${otpVerify.data.token}` },
+    });
+    assert.ok(sessions.data.sessions.length >= 2);
+    const cursorSession = sessions.data.sessions.find((s: { label: string }) => s.label === 'Cursor Test');
+    assert.ok(cursorSession);
+
+    const revoked = await jsonReq(`/api/auth/sessions/${cursorSession.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${otpVerify.data.token}` },
+    });
+    assert.equal(revoked.status, 200);
+
+    const mcpRejected = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mcpTok.data.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    assert.equal(mcpRejected.status, 401);
+
+    // Brute-force lockout after 5 bad attempts -> 423 ACCOUNT_LOCKED
+    const s2 = await jsonReq('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Lock Test',
+        email: 'lock@twiggy.in',
+        password: 'SafePassword9',
+      }),
+    });
+    assert.equal(s2.status, 201);
+    for (let i = 0; i < 4; i++) {
+      const f = await jsonReq('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'lock@twiggy.in', password: 'WrongPassword1' }),
+      });
+      assert.equal(f.status, 401);
+    }
+    const locked = await jsonReq('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'lock@twiggy.in', password: 'WrongPassword1' }),
+    });
+    assert.equal(locked.status, 423);
+
+    // Even the real password is blocked while locked
+    const stillLocked = await jsonReq('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'lock@twiggy.in', password: 'SafePassword9' }),
+    });
+    assert.equal(stillLocked.status, 423);
+
+    // Password reset unlocks account & revokes old token
+    const forgot = await jsonReq('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'lock@twiggy.in' }),
+    });
+    assert.equal(forgot.status, 200);
+    const reset = await jsonReq('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'lock@twiggy.in',
+        code: forgot.data.verification.simulated_code,
+        new_password: 'NewSafePassword7',
+      }),
+    });
+    assert.equal(reset.status, 200);
+    assert.ok(reset.data.sessions_revoked >= 1);
+
+    // Old token revoked
+    const oldMe = await jsonReq('/api/auth/me', {
+      headers: { Authorization: `Bearer ${s2.data.token}` },
+    });
+    assert.equal(oldMe.status, 401);
+
+    // New password logs in cleanly
+    const newLogin = await jsonReq('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'lock@twiggy.in', password: 'NewSafePassword7' }),
+    });
+    assert.equal(newLogin.status, 200);
+
+    // Audit log recorded lockout & reset
+    const logs = await jsonReq('/api/auth/audit-logs', {
+      headers: { Authorization: `Bearer ${newLogin.data.token}` },
+    });
+    const events = logs.data.logs.map((l: { event: string }) => l.event);
+    assert.ok(events.includes('ACCOUNT_LOCKED'));
+    assert.ok(events.includes('PASSWORD_RESET'));
   });
 
   it('isolates carts and orders across users', async () => {
@@ -140,15 +333,26 @@ describe('M1 Auth, Eval Token & Per-User Isolation', () => {
     const orderA = await jsonReq('/api/orders', {
       method: 'POST',
       headers: { Authorization: `Bearer ${tA}` },
-      body: JSON.stringify({ confirmation_id: prevA.data.confirmation_id }),
+      body: JSON.stringify({ confirmation_id: prevA.data.confirmation_id, payment_method: 'CARD_SIM' }),
     });
     assert.equal(orderA.status, 201);
+    assert.equal(orderA.data.payment_method, 'CARD_SIM');
+    assert.equal(orderA.data.payment_status, 'PAID_SIM');
+    assert.ok(orderA.data.payment_ref.startsWith('SIM-CARD-'));
 
     // User B cannot read or cancel User A's order
     const readOther = await jsonReq(`/api/orders/${orderA.data.id}`, {
       headers: { Authorization: `Bearer ${tB}` },
     });
     assert.equal(readOther.status, 403);
+
+    // Cancelling paid simulated order refunds it
+    const cancelledA = await jsonReq(`/api/orders/${orderA.data.id}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tA}` },
+    });
+    assert.equal(cancelledA.status, 200);
+    assert.equal(cancelledA.data.payment_status, 'REFUNDED_SIM');
   });
 });
 

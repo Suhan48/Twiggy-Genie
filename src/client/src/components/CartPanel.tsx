@@ -10,7 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../api';
-import type { Cart, Order, OrderPreview } from '../types';
+import type { Cart, Order, OrderPreview, PaymentMethod } from '../types';
 
 interface Props {
   cart: Cart | null;
@@ -22,6 +22,7 @@ interface Props {
 export function CartPanel({ cart, onCartChange, onOrderPlaced, onOpenGroupModal }: Props) {
   const [preview, setPreview] = useState<OrderPreview | null>(null);
   const [highValueAck, setHighValueAck] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI_SIM');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -78,7 +79,12 @@ export function CartPanel({ cart, onCartChange, onOrderPlaced, onOpenGroupModal 
     setBusy(true);
     setError('');
     try {
-      const order = await api.placeOrder(preview.confirmation_id, preview.requires_high_value_ack);
+      const order = await api.placeOrder(
+        preview.confirmation_id,
+        preview.requires_high_value_ack,
+        undefined,
+        paymentMethod
+      );
       setPreview(null);
       setHighValueAck(false);
       await onCartChange();
@@ -228,6 +234,34 @@ export function CartPanel({ cart, onCartChange, onOrderPlaced, onOpenGroupModal 
                 <p className="text-emerald-900/80">
                   Address: {preview.delivery_address}
                 </p>
+                <div className="pt-2 space-y-1">
+                  <p className="text-[10px] uppercase tracking-wider font-bold text-stone-500">
+                    Payment (Simulated checkout)
+                  </p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['UPI_SIM', 'UPI (Sim)'],
+                        ['CARD_SIM', 'Card (Sim)'],
+                        ['COD', 'Cash (COD)'],
+                      ] as Array<[PaymentMethod, string]>
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPaymentMethod(m)}
+                        className={`px-1.5 py-1 rounded-lg text-[10px] font-semibold border cursor-pointer ${
+                          paymentMethod === m
+                            ? 'bg-stone-900 text-white border-stone-900'
+                            : 'bg-white text-stone-600 border-stone-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-stone-500">No real money is charged in simulation mode.</p>
+                </div>
                 {preview.requires_high_value_ack && (
                   <p className="font-semibold text-amber-800 pt-1">
                     {highValueAck

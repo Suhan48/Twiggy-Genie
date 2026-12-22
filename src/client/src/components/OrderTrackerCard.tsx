@@ -134,13 +134,20 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
       )}
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
-        <span className="inline-flex items-center gap-1 truncate max-w-[65%]">
+        <span className="inline-flex items-center gap-1 truncate max-w-[60%]">
           <MapPin className="w-3 h-3 text-stone-400 shrink-0" />
           <span className="truncate">{order.delivery_address}</span>
         </span>
-        <span className="inline-flex items-center gap-1 text-stone-500">
+        <span className="inline-flex items-center gap-1.5 text-stone-500">
+          <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[9.5px] font-semibold">
+            {order.payment_method === 'COD'
+              ? 'COD'
+              : order.payment_status === 'REFUNDED_SIM'
+                ? 'REFUNDED (SIM)'
+                : `${order.payment_method === 'UPI_SIM' ? 'UPI' : 'CARD'} PAID (SIM)`}
+          </span>
           <Clock className="w-3 h-3" />
-          {order.items.reduce((s, i) => s + i.quantity, 0)} item(s)
+          {order.items.reduce((s, i) => s + i.quantity, 0)}
         </span>
       </div>
 
@@ -160,6 +167,7 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
       {order.status_history.length > 0 && (
         <p className="mt-2 text-[11px] text-stone-500 italic">
           {order.status_history[order.status_history.length - 1].message}
+          {order.status !== 'DELIVERED' && order.status !== 'CANCELLED' ? ' · Simulated lifecycle' : ''}
         </p>
       )}
 

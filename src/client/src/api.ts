@@ -1,12 +1,18 @@
 import type {
+  AuditLogEntry,
   Cart,
   Dish,
   GroupOrder,
   Order,
   OrderPreview,
+  PaymentMethod,
   Restaurant,
+  SessionInfo,
+  SimulatedInboxMessage,
+  SimulationStatus,
   SuggestionsPayload,
   UserProfile,
+  VerificationMeta,
 } from './types';
 
 const TOKEN_KEY = 'twiggy_genie_token';
@@ -39,7 +45,7 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
     const token = getStoredToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
-  const resp = await fetch(path, { ...init, headers });
+  const resp = await fetch(path, { ...init, headers, credentials: 'same-origin' });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new ApiError(data.message || data.error || `Request failed (${resp.status})`, resp.status, data.error);
@@ -54,31 +60,111 @@ export const api = {
       engine: string;
       mcp_endpoint: string;
       high_value_threshold: number;
+      simulation_status: SimulationStatus;
       dataset: { restaurants: number; dishes: number; closed_restaurants: number; flagged_injections: number };
     }>('/api/health', {}, false),
 
   signup: (body: {
     name: string;
     email: string;
+    phone?: string;
     password: string;
     diet: string;
     allergens: string[];
     city: string;
     address?: string;
     default_budget?: number;
-  }) => request<{ token: string; user: UserProfile }>('/api/auth/signup', { method: 'POST', body: JSON.stringify(body) }, false),
+  }) =>
+    request<{ token: string; user: UserProfile; verification: VerificationMeta }>(
+      '/api/auth/signup',
+      { method: 'POST', body: JSON.stringify(body) },
+      false
+    ),
 
   login: (email: string, password: string) =>
     request<{ token: string; user: UserProfile }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, false),
 
+  verifyEmail: (code: string) =>
+    request<{ user: UserProfile; message: string }>('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ code }) }),
+
+  resendVerification: () =>
+    request<{ verification?: VerificationMeta; already_verified?: boolean; message?: string }>(
+      '/api/auth/resend-verification',
+      { method: 'POST' }
+    ),
+
+  requestPhoneVerifyOtp: (phone: string) =>
+    request<{ phone: string; verification: VerificationMeta }>('/api/auth/phone/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    }),
+
+  verifyPhoneOtp: (phone: string, code: string) =>
+    request<{ user: UserProfile; message: string }>('/api/auth/phone/verify', {
+      method: 'POST',
+      body: JSON.stringify({ phone, code }),
+    }),
+
+  requestLoginOtp: (phone: string) =>
+    request<{ phone: string; existing_user: boolean; verification: VerificationMeta }>(
+      '/api/auth/otp/request',
+      { method: 'POST', body: JSON.stringify({ phone }) },
+      false
+    ),
+
+  verifyLoginOtp: (phone: string, code: string, name?: string, city?: string) =>
+    request<{ token: string; user: UserProfile; created: boolean }>(
+      '/api/auth/otp/verify',
+      { method: 'POST', body: JSON.stringify({ phone, code, name, city }) },
+      false
+    ),
+
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; message: string; verification?: VerificationMeta }>(
+      '/api/auth/forgot-password',
+      { method: 'POST', body: JSON.stringify({ email }) },
+      false
+    ),
+
+  resetPassword: (email: string, code: string, new_password: string) =>
+    request<{ ok: boolean; sessions_revoked: number; message: string }>(
+      '/api/auth/reset-password',
+      { method: 'POST', body: JSON.stringify({ email, code, new_password }) },
+      false
+    ),
+
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean; other_sessions_revoked: number; message: string }>(
+      '/api/auth/change-password',
+      { method: 'POST', body: JSON.stringify({ current_password, new_password }) }
+    ),
+
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  logoutAll: (keep_current = false) =>
+    request<{ ok: boolean; revoked: number }>('/api/auth/logout-all', { method: 'POST', body: JSON.stringify({ keep_current }) }),
 
   me: () => request<{ user: UserProfile }>('/api/auth/me'),
 
-  issueMcpToken: () => request<{ token: string; mcp_endpoint: string }>('/api/auth/mcp-token', { method: 'POST' }),
+  listSessions: () => request<{ sessions: SessionInfo[] }>('/api/auth/sessions'),
 
-  updateProfile: (patch: Partial<Pick<UserProfile, 'name' | 'diet' | 'allergens' | 'city' | 'address' | 'default_budget'>>) =>
-    request<{ user: UserProfile }>('/api/profile', { method: 'PATCH', body: JSON.stringify(patch) }),
+  revokeSession: (tokenId: string) =>
+    request<{ ok: boolean }>(`/api/auth/sessions/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),
+
+  auditLogs: () => request<{ logs: AuditLogEntry[] }>('/api/auth/audit-logs'),
+
+  simulatedInbox: () =>
+    request<{ simulated_mode: boolean; messages: SimulatedInboxMessage[] }>('/api/auth/simulated-inbox'),
+
+  issueMcpToken: (label?: string) =>
+    request<{ token: string; label: string; mcp_endpoint: string }>('/api/auth/mcp-token', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
+
+  updateProfile: (
+    patch: Partial<Pick<UserProfile, 'name' | 'phone' | 'diet' | 'allergens' | 'city' | 'address' | 'default_budget'>>
+  ) => request<{ user: UserProfile }>('/api/profile', { method: 'PATCH', body: JSON.stringify(patch) }),
 
   searchRestaurants: (params: Record<string, string | number | boolean | undefined>) => {
     const sp = new URLSearchParams();
@@ -108,8 +194,16 @@ export const api = {
 
   previewOrder: () => request<OrderPreview>('/api/orders/preview', { method: 'POST' }),
 
-  placeOrder: (confirmation_id: string, confirm_high_value = false, group_code?: string) =>
-    request<Order>('/api/orders', { method: 'POST', body: JSON.stringify({ confirmation_id, confirm_high_value, group_code }) }),
+  placeOrder: (
+    confirmation_id: string,
+    confirm_high_value = false,
+    group_code?: string,
+    payment_method: PaymentMethod = 'UPI_SIM'
+  ) =>
+    request<Order>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify({ confirmation_id, confirm_high_value, group_code, payment_method }),
+    }),
 
   listOrders: () => request<{ orders: Order[] }>('/api/orders'),
 

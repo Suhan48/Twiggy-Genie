@@ -33,11 +33,19 @@ export function resetDbForTests(dbPath: string): DatabaseSync {
   return _db;
 }
 
+function addColumnIfMissing(db: DatabaseSync, table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 export function initSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       email TEXT UNIQUE,
+      phone TEXT UNIQUE,
       password_hash TEXT,
       name TEXT NOT NULL,
       diet TEXT NOT NULL DEFAULT 'veg' CHECK (diet IN ('veg', 'jain', 'eggetarian', 'nonveg')),
@@ -47,18 +55,74 @@ export function initSchema(db: DatabaseSync): void {
       lat REAL NOT NULL,
       lng REAL NOT NULL,
       default_budget INTEGER NOT NULL DEFAULT 500,
+      email_verified INTEGER NOT NULL DEFAULT 0,
+      email_verified_at TEXT,
+      phone_verified INTEGER NOT NULL DEFAULT 0,
+      phone_verified_at TEXT,
       is_eval_user INTEGER NOT NULL DEFAULT 0,
+      is_demo_user INTEGER NOT NULL DEFAULT 0,
+      failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until TEXT,
+      password_updated_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS auth_tokens (
       token_hash TEXT PRIMARY KEY,
+      token_id TEXT,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       label TEXT NOT NULL DEFAULT 'session',
+      scope TEXT NOT NULL DEFAULT 'session',
+      user_agent TEXT,
+      ip_address TEXT,
+      last_used_at TEXT,
+      revoked_at TEXT,
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id);
+
+    CREATE TABLE IF NOT EXISTS verification_codes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      target TEXT NOT NULL,
+      channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+      purpose TEXT NOT NULL CHECK (purpose IN ('email_verify', 'phone_verify', 'phone_login', 'password_reset', 'high_value_2fa')),
+      code_hash TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 5,
+      expires_at TEXT NOT NULL,
+      consumed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_verif_target ON verification_codes(target, purpose);
+
+    CREATE TABLE IF NOT EXISTS simulated_inbox (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      target TEXT NOT NULL,
+      channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+      purpose TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      code_preview TEXT,
+      delivered_mode TEXT NOT NULL DEFAULT 'SIMULATED',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_sim_inbox_target ON simulated_inbox(target);
+    CREATE INDEX IF NOT EXISTS idx_sim_inbox_user ON simulated_inbox(user_id);
+
+    CREATE TABLE IF NOT EXISTS security_audit_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      event TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warn', 'critical')),
+      ip_address TEXT,
+      user_agent TEXT,
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_user ON security_audit_logs(user_id);
 
     CREATE TABLE IF NOT EXISTS restaurants (
       id TEXT PRIMARY KEY,
@@ -134,6 +198,9 @@ export function initSchema(db: DatabaseSync): void {
       total INTEGER NOT NULL,
       delivery_address TEXT NOT NULL,
       eta_minutes INTEGER NOT NULL,
+      payment_method TEXT NOT NULL DEFAULT 'UPI_SIM',
+      payment_status TEXT NOT NULL DEFAULT 'PAID_SIM',
+      payment_ref TEXT,
       items_json TEXT NOT NULL,
       status_history_json TEXT NOT NULL,
       group_code TEXT,
@@ -186,4 +253,30 @@ export function initSchema(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_group_items_code ON group_order_items(group_code);
   `);
+
+  // Idempotent migrations for pre-existing local SQLite files
+  addColumnIfMissing(db, 'users', 'phone', 'TEXT');
+  addColumnIfMissing(db, 'users', 'email_verified', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'users', 'email_verified_at', 'TEXT');
+  addColumnIfMissing(db, 'users', 'phone_verified', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'users', 'phone_verified_at', 'TEXT');
+  addColumnIfMissing(db, 'users', 'is_demo_user', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'users', 'failed_login_attempts', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'users', 'locked_until', 'TEXT');
+  addColumnIfMissing(db, 'users', 'password_updated_at', 'TEXT');
+
+  addColumnIfMissing(db, 'auth_tokens', 'token_id', 'TEXT');
+  addColumnIfMissing(db, 'auth_tokens', 'scope', "TEXT NOT NULL DEFAULT 'session'");
+  addColumnIfMissing(db, 'auth_tokens', 'user_agent', 'TEXT');
+  addColumnIfMissing(db, 'auth_tokens', 'ip_address', 'TEXT');
+  addColumnIfMissing(db, 'auth_tokens', 'last_used_at', 'TEXT');
+  addColumnIfMissing(db, 'auth_tokens', 'revoked_at', 'TEXT');
+
+  addColumnIfMissing(db, 'orders', 'payment_method', "TEXT NOT NULL DEFAULT 'UPI_SIM'");
+  addColumnIfMissing(db, 'orders', 'payment_status', "TEXT NOT NULL DEFAULT 'PAID_SIM'");
+  addColumnIfMissing(db, 'orders', 'payment_ref', 'TEXT');
+
+  // Ensure existing phone values have a unique partial index (safe for SQLite migrations)
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_unique ON users(phone) WHERE phone IS NOT NULL;');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_tokens_id ON auth_tokens(token_id) WHERE token_id IS NOT NULL;');
 }

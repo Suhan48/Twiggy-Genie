@@ -111,6 +111,9 @@ const OrderOutputSchema = z.object({
   total: z.number(),
   delivery_address: z.string(),
   eta_minutes: z.number(),
+  payment_method: z.enum(['COD', 'UPI_SIM', 'CARD_SIM']),
+  payment_status: z.enum(['PENDING_COD', 'AUTHORIZED_SIM', 'PAID_SIM', 'REFUNDED_SIM']),
+  payment_ref: z.string().nullable(),
   items: z.array(CartItemOutputSchema),
   status_history: z.array(
     z.object({
@@ -576,7 +579,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
  * Stateless per-request transport guarantees clean per-user auth isolation and zero stale sessions.
  */
 export async function handleMcpRequest(req: Request, res: Response): Promise<void> {
-  const token = extractBearerToken(req);
+  const token = extractBearerToken(req, { bearerOnly: true });
   const user = getUserByToken(token);
   if (!user) {
     res.setHeader('WWW-Authenticate', 'Bearer realm="twiggy-genie"');

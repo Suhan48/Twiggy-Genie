@@ -123,7 +123,7 @@ export function seedDatabase(targetDb?: DatabaseSync): {
       );
     }
 
-    // Seed one friendly demo user account with realistic order history for G2 ("your usual?")
+    // Seed one clearly-labeled DEMO account with realistic order history for G2 ("your usual?")
     const existingDemo = db.prepare('SELECT id FROM users WHERE email = ?').get('demo@twiggy.in') as
       | { id: string }
       | undefined;
@@ -131,12 +131,18 @@ export function seedDatabase(targetDb?: DatabaseSync): {
     if (!existingDemo) {
       const blr = CITIES.Bengaluru;
       const demoId = 'usr_demo_aarav';
+      const nowIso = new Date().toISOString();
       db.prepare(`
-        INSERT INTO users (id, email, password_hash, name, diet, allergens, city, address, lat, lng, default_budget, is_eval_user)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        INSERT INTO users (
+          id, email, phone, password_hash, name, diet, allergens, city, address, lat, lng,
+          default_budget, email_verified, email_verified_at, phone_verified, phone_verified_at,
+          is_eval_user, is_demo_user, password_updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?, 0, 1, ?)
       `).run(
         demoId,
         'demo@twiggy.in',
+        '+919876543210',
         hashPasswordDemo('demo1234'),
         'Aarav Sharma',
         'veg',
@@ -145,7 +151,10 @@ export function seedDatabase(targetDb?: DatabaseSync): {
         blr.defaultAddress,
         blr.lat,
         blr.lng,
-        500
+        500,
+        nowIso,
+        nowIso,
+        nowIso
       );
 
       // Seed 2 delivered past orders from R001 (Chaat Hub 1) so "your usual" works right away
@@ -225,6 +234,18 @@ export function seedDatabase(targetDb?: DatabaseSync): {
           now
         );
       }
+    } else {
+      // Ensure pre-existing seeded demo user is marked as demo & verified after migration
+      db.prepare(`
+        UPDATE users
+        SET is_demo_user = 1,
+            email_verified = 1,
+            email_verified_at = COALESCE(email_verified_at, datetime('now')),
+            phone = COALESCE(phone, '+919876543210'),
+            phone_verified = 1,
+            phone_verified_at = COALESCE(phone_verified_at, datetime('now'))
+        WHERE id = ?
+      `).run(existingDemo.id);
     }
 
     db.exec('COMMIT');

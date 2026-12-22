@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ClipboardList,
   Compass,
+  FlaskConical,
   LogOut,
   MessageSquareText,
   Settings,
@@ -9,7 +10,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
-import type { Cart, ChatMessage, Order, SuggestionsPayload, UserProfile } from './types';
+import type { Cart, ChatMessage, Order, SimulationStatus, SuggestionsPayload, UserProfile } from './types';
 import { AuthModal } from './components/AuthModal';
 import { ChatPanel } from './components/ChatPanel';
 import { CartPanel } from './components/CartPanel';
@@ -28,6 +29,8 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
   const [engineLabel, setEngineLabel] = useState('deterministic-planner');
+  const [simulation, setSimulation] = useState<SimulationStatus | null>(null);
+  const [simInfoOpen, setSimInfoOpen] = useState(false);
   const [tab, setTab] = useState<ActiveTab>('chat');
   const [cart, setCart] = useState<Cart | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -35,6 +38,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string>('');
   const [profileOpen, setProfileOpen] = useState(false);
+  const [profileInitialTab, setProfileInitialTab] = useState<'profile' | 'security' | 'inbox' | 'mcp'>('profile');
   const [groupOpen, setGroupOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
@@ -46,19 +50,22 @@ export default function App() {
   }
 
   useEffect(() => {
-    api.health().then((h) => setEngineLabel(h.engine)).catch(() => {});
-    const token = getStoredToken();
-    if (!token) {
-      setBooting(false);
-      return;
-    }
+    api
+      .health()
+      .then((h) => {
+        setEngineLabel(h.engine);
+        setSimulation(h.simulation_status || null);
+      })
+      .catch(() => {});
     api
       .me()
       .then(async (res) => {
         setUser(res.user);
         await refreshAllData();
       })
-      .catch(() => setStoredToken(null))
+      .catch(() => {
+        if (getStoredToken()) setStoredToken(null);
+      })
       .finally(() => setBooting(false));
   }, []);
 
@@ -100,6 +107,7 @@ export default function App() {
   if (!user) {
     return (
       <AuthModal
+        simulation={simulation}
         onAuth={async (u) => {
           setUser(u);
           await refreshAllData();
@@ -172,6 +180,15 @@ export default function App() {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            onClick={() => setSimInfoOpen((v) => !v)}
+            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-semibold cursor-pointer"
+            title="View real vs simulated components"
+          >
+            <FlaskConical className="w-3 h-3" />
+            {user.is_demo_user ? 'DEMO · SIM' : 'SIM MODE'}
+          </button>
+          <button
+            type="button"
             onClick={() => setMobileCartOpen((v) => !v)}
             className="lg:hidden relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#fff2ec] text-[#f05323] text-xs font-semibold cursor-pointer"
           >
@@ -180,12 +197,12 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setProfileOpen(true)}
+            onClick={() => { setProfileInitialTab('profile'); setProfileOpen(true); }}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-stone-200 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
-            title="Profile & MCP Connection"
+            title="Account, Security & MCP"
           >
             <Settings className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">{user.name.split(' ')[0]} · MCP</span>
+            <span className="hidden md:inline">{user.name.split(' ')[0]} · Security & MCP</span>
           </button>
           <button
             type="button"
@@ -197,6 +214,46 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Transparent Demo / Simulation Disclosure Panel */}
+      {simInfoOpen && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-xs text-amber-950 flex items-start justify-between gap-4 z-20">
+          <div className="space-y-1 flex-1 min-w-0">
+            <p className="font-semibold flex items-center gap-1.5">
+              <FlaskConical className="w-3.5 h-3.5 text-amber-700" />
+              Real security vs. simulated services
+            </p>
+            <p className="text-[11px] text-amber-900">
+              <strong>Real:</strong> Salted <code>scrypt</code> passwords, HttpOnly SameSite cookies, SHA-256 tokens/OTPs, 5-attempt lockout, rate limiting, audit logs, session revocation, Streamable HTTP MCP, and code-level allergen/diet/confirmation/injection guardrails.
+            </p>
+            <p className="text-[11px] text-amber-900">
+              <strong>Simulated:</strong>{' '}
+              {simulation
+                ? `Email (${simulation.email_delivery}), SMS OTP (${simulation.sms_otp_delivery}), Checkout (${simulation.payments}), Order tracker (${simulation.order_lifecycle}), Weather (${simulation.weather_and_eta}), Agent: ${simulation.agent_brain}.`
+                : 'Demo inbox OTPs, checkout payments, order status timer, weather advisories.'}
+            </p>
+          </div>
+          <button type="button" onClick={() => setSimInfoOpen(false)} className="shrink-0 text-[11px] font-semibold underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Email verification nudge for unverified real signups */}
+      {!user.email_verified && user.email && (
+        <div className="bg-orange-50 border-b border-orange-200 px-4 py-1.5 text-[11.5px] text-orange-950 flex items-center justify-between gap-2 z-10">
+          <span>
+            Email <strong>{user.email}</strong> is not verified yet. Verify to complete your account setup.
+          </span>
+          <button
+            type="button"
+            onClick={() => { setProfileInitialTab('profile'); setProfileOpen(true); }}
+            className="font-semibold text-[#d94316] hover:underline cursor-pointer shrink-0"
+          >
+            Verify now →
+          </button>
+        </div>
+      )}
 
       {/* Main split layout: workspace + live cart sidebar */}
       <div className="flex-1 flex min-h-0 relative">
@@ -302,6 +359,7 @@ export default function App() {
 
       <ProfileMcpDialog
         open={profileOpen}
+        initialTab={profileInitialTab}
         user={user}
         onClose={() => setProfileOpen(false)}
         onSaved={async (updated) => {
