@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3001
+      - key: ORDER_SIM_STEP_MS
+        value: 12000
+      - key: HIGH_VALUE_THRESHOLD
+        value: 2000
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
