@@ -60,7 +60,6 @@ export const api = {
       engine: string;
       mcp_endpoint: string;
       high_value_threshold: number;
-      simulation_status: SimulationStatus;
       dataset: { restaurants: number; dishes: number; closed_restaurants: number; flagged_injections: number };
     }>('/api/health', {}, false),
 

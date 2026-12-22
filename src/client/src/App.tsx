@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ClipboardList,
   Compass,
-  FlaskConical,
   LogOut,
   MessageSquareText,
   Settings,
@@ -10,7 +9,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
-import type { Cart, ChatMessage, Order, SimulationStatus, SuggestionsPayload, UserProfile } from './types';
+import type { Cart, ChatMessage, Order, SuggestionsPayload, UserProfile } from './types';
 import { AuthModal } from './components/AuthModal';
 import { ChatPanel } from './components/ChatPanel';
 import { CartPanel } from './components/CartPanel';
@@ -29,8 +28,6 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
   const [engineLabel, setEngineLabel] = useState('deterministic-planner');
-  const [simulation, setSimulation] = useState<SimulationStatus | null>(null);
-  const [simInfoOpen, setSimInfoOpen] = useState(false);
   const [tab, setTab] = useState<ActiveTab>('chat');
   const [cart, setCart] = useState<Cart | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -54,7 +51,6 @@ export default function App() {
       .health()
       .then((h) => {
         setEngineLabel(h.engine);
-        setSimulation(h.simulation_status || null);
       })
       .catch(() => {});
     api
@@ -107,7 +103,6 @@ export default function App() {
   if (!user) {
     return (
       <AuthModal
-        simulation={simulation}
         onAuth={async (u) => {
           setUser(u);
           await refreshAllData();
@@ -180,15 +175,6 @@ export default function App() {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setSimInfoOpen((v) => !v)}
-            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-semibold cursor-pointer"
-            title="View real vs simulated components"
-          >
-            <FlaskConical className="w-3 h-3" />
-            {user.is_demo_user ? 'DEMO · SIM' : 'SIM MODE'}
-          </button>
-          <button
-            type="button"
             onClick={() => setMobileCartOpen((v) => !v)}
             className="lg:hidden relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#fff2ec] text-[#f05323] text-xs font-semibold cursor-pointer"
           >
@@ -215,31 +201,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Transparent Demo / Simulation Disclosure Panel */}
-      {simInfoOpen && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-xs text-amber-950 flex items-start justify-between gap-4 z-20">
-          <div className="space-y-1 flex-1 min-w-0">
-            <p className="font-semibold flex items-center gap-1.5">
-              <FlaskConical className="w-3.5 h-3.5 text-amber-700" />
-              Real security vs. simulated services
-            </p>
-            <p className="text-[11px] text-amber-900">
-              <strong>Real:</strong> Salted <code>scrypt</code> passwords, HttpOnly SameSite cookies, SHA-256 tokens/OTPs, 5-attempt lockout, rate limiting, audit logs, session revocation, Streamable HTTP MCP, and code-level allergen/diet/confirmation/injection guardrails.
-            </p>
-            <p className="text-[11px] text-amber-900">
-              <strong>Simulated:</strong>{' '}
-              {simulation
-                ? `Email (${simulation.email_delivery}), SMS OTP (${simulation.sms_otp_delivery}), Checkout (${simulation.payments}), Order tracker (${simulation.order_lifecycle}), Weather (${simulation.weather_and_eta}), Agent: ${simulation.agent_brain}.`
-                : 'Demo inbox OTPs, checkout payments, order status timer, weather advisories.'}
-            </p>
-          </div>
-          <button type="button" onClick={() => setSimInfoOpen(false)} className="shrink-0 text-[11px] font-semibold underline cursor-pointer">
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Email verification nudge for unverified real signups */}
+      {/* Email verification nudge for unverified accounts */}
       {!user.email_verified && user.email && (
         <div className="bg-orange-50 border-b border-orange-200 px-4 py-1.5 text-[11.5px] text-orange-950 flex items-center justify-between gap-2 z-10">
           <span>

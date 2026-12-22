@@ -143,8 +143,8 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
             {order.payment_method === 'COD'
               ? 'COD'
               : order.payment_status === 'REFUNDED_SIM'
-                ? 'REFUNDED (SIM)'
-                : `${order.payment_method === 'UPI_SIM' ? 'UPI' : 'CARD'} PAID (SIM)`}
+                ? 'REFUNDED'
+                : `${order.payment_method === 'UPI_SIM' ? 'UPI' : 'CARD'} PAID`}
           </span>
           <Clock className="w-3 h-3" />
           {order.items.reduce((s, i) => s + i.quantity, 0)}
@@ -167,7 +167,6 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
       {order.status_history.length > 0 && (
         <p className="mt-2 text-[11px] text-stone-500 italic">
           {order.status_history[order.status_history.length - 1].message}
-          {order.status !== 'DELIVERED' && order.status !== 'CANCELLED' ? ' · Simulated lifecycle' : ''}
         </p>
       )}
 
@@ -182,7 +181,7 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
               onClick={handleAdvance}
               className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 transition cursor-pointer"
             >
-              <FastForward className="w-3 h-3" /> Simulate next stage
+              <FastForward className="w-3 h-3" /> Next stage
             </button>
           )}
           {canCancel && (

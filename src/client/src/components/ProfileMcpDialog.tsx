@@ -3,7 +3,6 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  FlaskConical,
   Inbox,
   KeyRound,
   Lock,
@@ -152,7 +151,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
     try {
       const res = await api.resendVerification();
       if (res.verification?.simulated_code) setEmailOtpHint(res.verification.simulated_code);
-      setMsg(res.verification ? 'Verification code issued (check Simulated Inbox tab).' : res.message || 'Verified.');
+      setMsg(res.verification ? 'Verification code sent (viewable in Messages tab).' : res.message || 'Verified.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not send code');
     }
@@ -178,7 +177,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
     try {
       const res = await api.requestPhoneVerifyOtp(phone);
       if (res.verification?.simulated_code) setPhoneOtpHint(res.verification.simulated_code);
-      setMsg(`OTP issued for ${res.phone} (check Simulated Inbox tab).`);
+      setMsg(`OTP sent to ${res.phone} (viewable in Messages tab).`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not send SMS OTP');
     }
@@ -270,13 +269,8 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
               <h1 id="profile-dialog-title" className="font-display font-bold text-lg text-stone-900">
                 Account, Security & MCP
               </h1>
-              {user.is_demo_user && (
-                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">
-                  Demo account
-                </span>
-              )}
             </div>
-            <p className="text-xs text-stone-500">Verification, session revocation, audit trail, simulated inbox & MCP tokens.</p>
+            <p className="text-xs text-stone-500">Verification, session revocation, audit trail, messages & MCP tokens.</p>
           </div>
           <button
             type="button"
@@ -293,7 +287,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
             [
               ['profile', 'Profile & Verify', ShieldCheck],
               ['security', 'Security & Sessions', Lock],
-              ['inbox', 'Simulated Inbox', Inbox],
+              ['inbox', 'Messages', Inbox],
               ['mcp', 'MCP Connect', KeyRound],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -349,7 +343,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                         </button>
                       </div>
                       <button type="button" onClick={sendEmailCode} className="text-[11px] text-[#f05323] font-semibold cursor-pointer">
-                        Send code {emailOtpHint ? `(Sim: ${emailOtpHint})` : ''}
+                        Send code {emailOtpHint ? `(${emailOtpHint})` : ''}
                       </button>
                     </div>
                   )}
@@ -380,7 +374,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                         </button>
                       </div>
                       <button type="button" onClick={sendPhoneCode} disabled={!phone} className="text-[11px] text-[#f05323] disabled:opacity-40 font-semibold cursor-pointer">
-                        Send OTP {phoneOtpHint ? `(Sim: ${phoneOtpHint})` : ''}
+                        Send OTP {phoneOtpHint ? `(${phoneOtpHint})` : ''}
                       </button>
                     </div>
                   )}
@@ -555,21 +549,15 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
 
           {tab === 'inbox' && (
             <div className="space-y-3 text-xs">
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-amber-900 flex items-start gap-2">
-                <FlaskConical className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                <span>
-                  <strong>Simulation mode:</strong> Because no external SMTP or SMS gateway is configured, verification codes and OTPs are stored hashed in SQLite and displayed here instead of sending real messages.
-                </span>
-              </div>
               {inbox.length === 0 ? (
-                <p className="text-center py-6 text-stone-500">No simulated emails or SMS OTPs yet for your account.</p>
+                <p className="text-center py-6 text-stone-500">No verification messages yet for your account.</p>
               ) : (
                 inbox.map((m) => (
                   <div key={m.id} className="rounded-xl border border-stone-200 p-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-stone-900">{m.subject}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold uppercase">
-                        {m.channel} · {m.delivered_mode}
+                      <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[9.5px] font-bold uppercase">
+                        {m.channel}
                       </span>
                     </div>
                     <p className="text-[11px] text-stone-500">To: {m.target}</p>

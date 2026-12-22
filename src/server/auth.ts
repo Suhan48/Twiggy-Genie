@@ -492,6 +492,7 @@ export function issueVerificationCode(params: {
   id: string;
   expires_at: string;
   delivered_mode: 'REAL' | 'SIMULATED';
+  dispatch_code: string;
   simulated_code?: string;
 } {
   const db = getDb();
@@ -594,6 +595,7 @@ export function issueVerificationCode(params: {
     id,
     expires_at: expiresAt,
     delivered_mode: deliveredMode,
+    dispatch_code: code,
     ...(CONFIG.EXPOSE_SIMULATED_OTP && !isReal ? { simulated_code: code } : {}),
   };
 }

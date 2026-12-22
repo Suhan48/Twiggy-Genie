@@ -236,13 +236,13 @@ export function CartPanel({ cart, onCartChange, onOrderPlaced, onOpenGroupModal 
                 </p>
                 <div className="pt-2 space-y-1">
                   <p className="text-[10px] uppercase tracking-wider font-bold text-stone-500">
-                    Payment (Simulated checkout)
+                    Payment method
                   </p>
                   <div className="grid grid-cols-3 gap-1">
                     {(
                       [
-                        ['UPI_SIM', 'UPI (Sim)'],
-                        ['CARD_SIM', 'Card (Sim)'],
+                        ['UPI_SIM', 'UPI'],
+                        ['CARD_SIM', 'Card'],
                         ['COD', 'Cash (COD)'],
                       ] as Array<[PaymentMethod, string]>
                     ).map(([m, label]) => (
@@ -260,7 +260,6 @@ export function CartPanel({ cart, onCartChange, onOrderPlaced, onOpenGroupModal 
                       </button>
                     ))}
                   </div>
-                  <p className="text-[10px] text-stone-500">No real money is charged in simulation mode.</p>
                 </div>
                 {preview.requires_high_value_ack && (
                   <p className="font-semibold text-amber-800 pt-1">

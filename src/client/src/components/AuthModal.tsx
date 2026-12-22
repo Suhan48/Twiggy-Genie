@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   CheckCircle2,
-  FlaskConical,
   KeyRound,
   Mail,
   ShieldCheck,
@@ -10,7 +9,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { api, setStoredToken } from '../api';
-import type { DietType, SimulationStatus, UserProfile, VerificationMeta } from '../types';
+import type { DietType, UserProfile, VerificationMeta } from '../types';
 
 const ALLERGEN_OPTIONS = ['peanut', 'tree_nut', 'dairy', 'egg', 'shellfish', 'soy', 'gluten'];
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
@@ -18,7 +17,6 @@ const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 type AuthView = 'login' | 'signup' | 'phone' | 'forgot' | 'verify_email';
 
 interface Props {
-  simulation?: SimulationStatus | null;
   onAuth: (user: UserProfile, token: string) => void;
 }
 
@@ -34,23 +32,22 @@ function passwordScore(pw: string): { score: number; label: string; color: strin
   return { score: s, label: 'Strong', color: 'bg-emerald-600' };
 }
 
-export function AuthModal({ simulation, onAuth }: Props) {
+export function AuthModal({ onAuth }: Props) {
   const [view, setView] = useState<AuthView>('login');
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('demo@twiggy.in');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('demo1234');
+  const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [diet, setDiet] = useState<DietType>('veg');
-  const [allergens, setAllergens] = useState<string[]>(['peanut']);
+  const [allergens, setAllergens] = useState<string[]>([]);
   const [city, setCity] = useState('Bengaluru');
   const [address, setAddress] = useState('');
   const [budget, setBudget] = useState(500);
 
-  // Verification / OTP state
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [simNotice, setSimNotice] = useState<VerificationMeta | null>(null);
+  const [verificationMeta, setVerificationMeta] = useState<VerificationMeta | null>(null);
   const [pendingUser, setPendingUser] = useState<{ user: UserProfile; token: string } | null>(null);
 
   const [error, setError] = useState('');
@@ -99,13 +96,13 @@ export function AuthModal({ simulation, onAuth }: Props) {
       });
       setStoredToken(res.token);
       setPendingUser({ user: res.user, token: res.token });
-      setSimNotice(res.verification);
+      setVerificationMeta(res.verification);
       setOtpCode('');
       setView('verify_email');
       setInfo(
         res.verification.delivered_mode === 'REAL'
           ? `We sent a 6-digit verification code to ${res.user.email}.`
-          : `Account created! Verify ${res.user.email} using the 6-digit code below (Simulated Inbox mode).`
+          : `Account created. Enter the 6-digit verification code for ${res.user.email}.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign up failed');
@@ -135,8 +132,8 @@ export function AuthModal({ simulation, onAuth }: Props) {
     try {
       const res = await api.resendVerification();
       if (res.verification) {
-        setSimNotice(res.verification);
-        setInfo('Fresh 6-digit verification code generated.');
+        setVerificationMeta(res.verification);
+        setInfo('Fresh 6-digit verification code sent.');
       } else {
         setInfo(res.message || 'Already verified.');
       }
@@ -154,11 +151,11 @@ export function AuthModal({ simulation, onAuth }: Props) {
     try {
       const res = await api.requestLoginOtp(phone);
       setOtpSent(true);
-      setSimNotice(res.verification);
+      setVerificationMeta(res.verification);
       setInfo(
         res.existing_user
-          ? `OTP generated for ${res.phone}.`
-          : `New mobile number detected — enter the OTP to create your account.`
+          ? `Verification code sent to ${res.phone}.`
+          : `New number detected — enter the code to create your account.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send OTP');
@@ -190,12 +187,12 @@ export function AuthModal({ simulation, onAuth }: Props) {
       if (!otpSent) {
         const res = await api.forgotPassword(email);
         setOtpSent(true);
-        if (res.verification) setSimNotice(res.verification);
+        if (res.verification) setVerificationMeta(res.verification);
         setInfo(res.message);
       } else {
         const res = await api.resetPassword(email, otpCode, newPassword);
         setOtpSent(false);
-        setSimNotice(null);
+        setVerificationMeta(null);
         setOtpCode('');
         setNewPassword('');
         setView('login');
@@ -208,31 +205,16 @@ export function AuthModal({ simulation, onAuth }: Props) {
     }
   }
 
-  async function quickDemo() {
-    resetMessages();
-    setLoading(true);
-    try {
-      const res = await api.login('demo@twiggy.in', 'demo1234');
-      setStoredToken(res.token);
-      onAuth(res.user, res.token);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo login failed');
-    } finally {
-      setLoading(false);
-    }
-  }
-
   const strength = passwordScore(view === 'forgot' ? newPassword : password);
 
   return (
     <div className="min-h-screen bg-[#faf8f5] flex items-center justify-center p-4">
       <div className="w-full max-w-5xl grid md:grid-cols-5 bg-white rounded-3xl shadow-xl shadow-stone-900/5 border border-stone-200/80 overflow-hidden">
-        {/* Brand & transparency sidebar */}
         <div className="md:col-span-2 bg-gradient-to-br from-[#f05323] via-[#ea4618] to-[#b92d08] text-white p-8 flex flex-col justify-between">
           <div>
             <div className="inline-flex items-center gap-2 bg-white/15 backdrop-blur px-3 py-1.5 rounded-full text-xs font-semibold tracking-wide">
               <Sparkles className="w-3.5 h-3.5" />
-              Production auth · Simulation labeled
+              Order via chat or MCP
             </div>
             <div className="mt-6 flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-white text-[#f05323] flex items-center justify-center shadow-lg">
@@ -244,28 +226,22 @@ export function AuthModal({ simulation, onAuth }: Props) {
               </div>
             </div>
             <p className="mt-6 text-sm text-orange-50/95 leading-relaxed">
-              Full real-world authentication (<code>scrypt</code>, HttpOnly cookies, hashed OTP verification, brute-force lockout, rate limiting, session revocation, audit logs) paired with Twiggy&apos;s Streamable HTTP MCP server.
+              Order food in natural language or Hinglish, connect Claude Desktop or Cursor over MCP, and protect every meal with server-enforced diet, allergen, budget, and confirmation checks.
             </p>
           </div>
 
           <div className="mt-8 space-y-2.5 text-xs text-orange-50/90">
             <div className="flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 mt-0.5 shrink-0 text-amber-200" />
-              <span>Real security: salted <code>scrypt</code>, SHA-256 tokens/OTPs, 5-attempt lockout, CSRF Origin checks, and code-level MCP guardrails.</span>
+              <span>Protected with salted <code>scrypt</code> passwords, <code>HttpOnly</code> sessions, hashed 6-digit OTPs, brute-force lockout, and per-device token revocation.</span>
             </div>
             <div className="flex items-start gap-2">
-              <FlaskConical className="w-4 h-4 mt-0.5 shrink-0 text-amber-200" />
-              <span>
-                Simulated services:{' '}
-                {simulation
-                  ? `Email (${simulation.email_delivery}), SMS OTP (${simulation.sms_otp_delivery}), payments, order timer, weather, and ${simulation.agent_brain}.`
-                  : 'OTP inbox, checkout payments, order status timer, and weather advisories.'}
-              </span>
+              <ShieldCheck className="w-4 h-4 mt-0.5 shrink-0 text-amber-200" />
+              <span>Connect any MCP client to <code>/mcp</code> with your personal revocable Bearer token.</span>
             </div>
           </div>
         </div>
 
-        {/* Auth form panel */}
         <div className="md:col-span-3 p-7 sm:p-8 flex flex-col justify-between">
           <div>
             {view !== 'verify_email' && (
@@ -284,7 +260,7 @@ export function AuthModal({ simulation, onAuth }: Props) {
                       onClick={() => {
                         setView(k);
                         setOtpSent(false);
-                        setSimNotice(null);
+                        setVerificationMeta(null);
                         setOtpCode('');
                         resetMessages();
                       }}
@@ -296,36 +272,25 @@ export function AuthModal({ simulation, onAuth }: Props) {
                     </button>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={quickDemo}
-                  disabled={loading}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#f05323] hover:text-[#d94316] bg-[#fff2ec] px-3 py-1.5 rounded-lg transition cursor-pointer"
-                >
-                  <span className="px-1 py-0.2 bg-[#f05323] text-white text-[9px] rounded font-bold uppercase">Demo</span>
-                  Try Aarav →
-                </button>
               </div>
             )}
 
-            {simNotice?.simulated_code && (
-              <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <FlaskConical className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                  <div>
-                    <p className="font-semibold">Simulated OTP Inbox (no external SMTP/SMS)</p>
-                    <p className="text-[11px] text-amber-800">
-                      Code hashed in DB with 10m TTL & 5-attempt cap. Dev preview code:{' '}
-                      <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-amber-300">
-                        {simNotice.simulated_code}
-                      </code>
-                    </p>
-                  </div>
+            {verificationMeta?.simulated_code && (
+              <div className="mb-4 rounded-xl bg-stone-50 border border-stone-200 px-3.5 py-2.5 text-xs text-stone-800 flex items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold">Verification code</p>
+                  <p className="text-[11px] text-stone-500">
+                    Use code{' '}
+                    <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-stone-300 text-stone-900">
+                      {verificationMeta.simulated_code}
+                    </code>{' '}
+                    (expires in 10 min)
+                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setOtpCode(simNotice.simulated_code || '')}
-                  className="shrink-0 px-2 py-1 rounded-lg bg-amber-200/70 hover:bg-amber-200 text-[11px] font-semibold cursor-pointer"
+                  onClick={() => setOtpCode(verificationMeta.simulated_code || '')}
+                  className="shrink-0 px-2.5 py-1 rounded-lg bg-stone-900 text-white text-[11px] font-semibold cursor-pointer"
                 >
                   Fill
                 </button>
@@ -345,7 +310,6 @@ export function AuthModal({ simulation, onAuth }: Props) {
               </div>
             )}
 
-            {/* 1. Email + Password Login */}
             {view === 'login' && (
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
@@ -367,7 +331,7 @@ export function AuthModal({ simulation, onAuth }: Props) {
                       onClick={() => {
                         setView('forgot');
                         setOtpSent(false);
-                        setSimNotice(null);
+                        setVerificationMeta(null);
                         resetMessages();
                       }}
                       className="text-[11px] font-semibold text-[#f05323] hover:underline cursor-pointer"
@@ -380,7 +344,7 @@ export function AuthModal({ simulation, onAuth }: Props) {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Your password"
+                    placeholder="Enter your password"
                     className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#f05323]/30 focus:border-[#f05323]"
                   />
                 </div>
@@ -389,21 +353,16 @@ export function AuthModal({ simulation, onAuth }: Props) {
                   disabled={loading}
                   className="w-full bg-[#f05323] hover:bg-[#d94316] disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl transition shadow-md shadow-orange-500/20 cursor-pointer"
                 >
-                  {loading ? 'Signing in…' : 'Sign in to Genie'}
+                  {loading ? 'Signing in…' : 'Sign in'}
                 </button>
-                <p className="text-[11px] text-stone-500 text-center">
-                  Demo sandbox: <code className="bg-stone-100 px-1.5 py-0.5 rounded">demo@twiggy.in</code> /{' '}
-                  <code className="bg-stone-100 px-1.5 py-0.5 rounded">demo1234</code> (clearly labeled DEMO account)
-                </p>
               </form>
             )}
 
-            {/* 2. Passwordless Phone OTP */}
             {view === 'phone' && (
               <form onSubmit={otpSent ? handleVerifyPhoneOtp : handleRequestPhoneOtp} className="space-y-4">
                 <div className="flex items-center gap-2 text-xs text-stone-600 bg-stone-50 rounded-xl p-3 border border-stone-200/70">
                   <Smartphone className="w-4 h-4 text-[#f05323] shrink-0" />
-                  <span>Sign in or auto-create an account using a 10-digit Indian mobile number (+91).</span>
+                  <span>Sign in or create your account using a 10-digit Indian mobile number (+91).</span>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-stone-600 mb-1">Mobile number</label>
@@ -450,7 +409,7 @@ export function AuthModal({ simulation, onAuth }: Props) {
                   {otpSent && (
                     <button
                       type="button"
-                      onClick={() => { setOtpSent(false); setOtpCode(''); setSimNotice(null); resetMessages(); }}
+                      onClick={() => { setOtpSent(false); setOtpCode(''); setVerificationMeta(null); resetMessages(); }}
                       className="px-4 py-2.5 rounded-xl border border-stone-200 text-xs font-semibold text-stone-600 cursor-pointer"
                     >
                       Change
@@ -467,7 +426,6 @@ export function AuthModal({ simulation, onAuth }: Props) {
               </form>
             )}
 
-            {/* 3. Sign up with email verification */}
             {view === 'signup' && (
               <form onSubmit={handleSignup} className="space-y-3.5">
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -513,7 +471,7 @@ export function AuthModal({ simulation, onAuth }: Props) {
                       minLength={8}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="e.g. SafePass12"
+                      placeholder="Create a strong password"
                       className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm"
                     />
                     {password && (
@@ -597,7 +555,6 @@ export function AuthModal({ simulation, onAuth }: Props) {
               </form>
             )}
 
-            {/* 4. Email verification step after signup */}
             {view === 'verify_email' && (
               <form onSubmit={handleVerifyEmail} className="space-y-4">
                 <div className="flex items-center gap-2.5">
@@ -641,12 +598,11 @@ export function AuthModal({ simulation, onAuth }: Props) {
                   }}
                   className="w-full text-[11px] font-semibold text-stone-500 hover:text-stone-800 cursor-pointer"
                 >
-                  Skip for now (you can verify anytime in Account & Security)
+                  Skip for now (verify later in Account & Security)
                 </button>
               </form>
             )}
 
-            {/* 5. Forgot / Reset Password */}
             {view === 'forgot' && (
               <form onSubmit={handleForgotPassword} className="space-y-4">
                 <div className="flex items-center gap-2">
@@ -694,7 +650,7 @@ export function AuthModal({ simulation, onAuth }: Props) {
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => { setView('login'); setOtpSent(false); setSimNotice(null); resetMessages(); }}
+                    onClick={() => { setView('login'); setOtpSent(false); setVerificationMeta(null); resetMessages(); }}
                     className="px-4 py-2.5 rounded-xl border border-stone-200 text-xs font-semibold text-stone-600 cursor-pointer"
                   >
                     Back
@@ -711,11 +667,9 @@ export function AuthModal({ simulation, onAuth }: Props) {
             )}
           </div>
 
-          <div className="mt-6 pt-3 border-t border-stone-100 text-[10.5px] text-stone-400 flex flex-wrap items-center justify-between gap-2">
-            <span>HttpOnly cookies + Bearer tokens + rate limits enabled</span>
-            <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
-              <FlaskConical className="w-3 h-3" /> Demo/Simulation disclosures active
-            </span>
+          <div className="mt-6 pt-3 border-t border-stone-100 text-[10.5px] text-stone-400 flex items-center justify-between gap-2">
+            <span>HttpOnly sessions · Bearer MCP auth</span>
+            <span>Rate-limited & audited</span>
           </div>
         </div>
       </div>

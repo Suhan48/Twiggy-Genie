@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import { CONFIG, getSimulationStatus } from './config.js';
+import { CONFIG } from './config.js';
+import { dispatchEmailVerification, dispatchSmsOtp, fetchLiveCityWeather } from './delivery.js';
 import { getDb } from './db.js';
 import { seedDatabase } from './seed.js';
 import {
@@ -120,6 +121,36 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
     res.status(500).json({ error: 'INTERNAL_ERROR', message: err instanceof Error ? err.message : 'Unexpected server error' });
   };
 
+  const messageForUser = (purpose: string, code: string) =>
+    `Your Twiggy Genie ${purpose.replace(/_/g, ' ')} code is ${code}. It expires in ${Math.round(
+      CONFIG.OTP_TTL_SECONDS / 60
+    )} minutes.`;
+
+  async function deliverOtp(params: {
+    channel: 'email' | 'sms';
+    to: string;
+    purpose: string;
+    verification: ReturnType<typeof issueVerificationCode>;
+  }): Promise<Omit<ReturnType<typeof issueVerificationCode>, 'dispatch_code'>> {
+    const { dispatch_code, ...publicMeta } = params.verification;
+    if (params.verification.delivered_mode === 'REAL' && dispatch_code) {
+      if (params.channel === 'email') {
+        await dispatchEmailVerification({
+          to: params.to,
+          subject: `Twiggy Genie ${params.purpose.replace(/_/g, ' ')} code`,
+          text: messageForUser(params.purpose, dispatch_code),
+        });
+      } else {
+        await dispatchSmsOtp({
+          to: params.to,
+          body: messageForUser(params.purpose, dispatch_code),
+          purpose: params.purpose,
+        });
+      }
+    }
+    return publicMeta;
+  }
+
   // --- Health & Meta ---
   app.get('/api/health', (_req, res) => {
     const counts = getDb()
@@ -139,7 +170,6 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
       high_value_threshold: CONFIG.HIGH_VALUE_THRESHOLD,
       confirmation_ttl_seconds: CONFIG.CONFIRMATION_TTL_SECONDS,
       order_sim_step_ms: CONFIG.ORDER_SIM_STEP_MS,
-      simulation_status: getSimulationStatus(engine),
       dataset: counts,
     });
   });
@@ -206,7 +236,7 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
     default_budget: z.number().positive().optional().default(500),
   });
 
-  app.post('/api/auth/signup', signupLimiter, (req, res) => {
+  app.post('/api/auth/signup', signupLimiter, async (req, res) => {
     try {
       const body = signupSchema.parse(req.body);
       validatePasswordStrength(body.password);
@@ -230,13 +260,18 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
       }
       const user = createUser({ ...body, email: emailNorm, phone: phoneNorm, email_verified: false });
       const token = issueToken(user.id, 'web-session', CONFIG.TOKEN_TTL_HOURS, { scope: 'session', req });
-      const verification = issueVerificationCode({
-        userId: user.id,
-        target: emailNorm,
+      const verification = await deliverOtp({
         channel: 'email',
+        to: emailNorm,
         purpose: 'email_verify',
-        enforceCooldown: false,
-        req,
+        verification: issueVerificationCode({
+          userId: user.id,
+          target: emailNorm,
+          channel: 'email',
+          purpose: 'email_verify',
+          enforceCooldown: false,
+          req,
+        }),
       });
       logSecurityEvent({ userId: user.id, event: 'SIGNUP', severity: 'info', req, details: { city: user.city } });
       setSessionCookie(res, token);
@@ -261,7 +296,7 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
   });
 
   // Email verification (logged-in user)
-  app.post('/api/auth/resend-verification', requireAuth, otpLimiter, (req, res) => {
+  app.post('/api/auth/resend-verification', requireAuth, otpLimiter, async (req, res) => {
     try {
       if (!req.user!.email) {
         res.status(400).json({ error: 'NO_EMAIL', message: 'No email address is attached to this account.' });
@@ -271,12 +306,17 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
         res.json({ already_verified: true, message: 'Email is already verified.' });
         return;
       }
-      const verification = issueVerificationCode({
-        userId: req.user!.id,
-        target: req.user!.email,
+      const verification = await deliverOtp({
         channel: 'email',
+        to: req.user!.email,
         purpose: 'email_verify',
-        req,
+        verification: issueVerificationCode({
+          userId: req.user!.id,
+          target: req.user!.email,
+          channel: 'email',
+          purpose: 'email_verify',
+          req,
+        }),
       });
       res.json({ verification });
     } catch (err) {
@@ -306,7 +346,7 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
   });
 
   // Phone verification for signed-in user
-  app.post('/api/auth/phone/request-otp', requireAuth, otpLimiter, (req, res) => {
+  app.post('/api/auth/phone/request-otp', requireAuth, otpLimiter, async (req, res) => {
     try {
       const body = z.object({ phone: z.string().min(8).max(20) }).parse(req.body);
       const phoneNorm = normalizePhone(body.phone)!;
@@ -317,12 +357,17 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
         res.status(409).json({ error: 'PHONE_IN_USE', message: 'This phone number is linked to another account.' });
         return;
       }
-      const verification = issueVerificationCode({
-        userId: req.user!.id,
-        target: phoneNorm,
+      const verification = await deliverOtp({
         channel: 'sms',
+        to: phoneNorm,
         purpose: 'phone_verify',
-        req,
+        verification: issueVerificationCode({
+          userId: req.user!.id,
+          target: phoneNorm,
+          channel: 'sms',
+          purpose: 'phone_verify',
+          req,
+        }),
       });
       res.json({ phone: phoneNorm, verification });
     } catch (err) {
@@ -349,17 +394,22 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
   });
 
   // Passwordless mobile OTP sign-in (Swiggy/Zomato-style real-world UX)
-  app.post('/api/auth/otp/request', otpLimiter, (req, res) => {
+  app.post('/api/auth/otp/request', otpLimiter, async (req, res) => {
     try {
       const body = z.object({ phone: z.string().min(8).max(20) }).parse(req.body);
       const phoneNorm = normalizePhone(body.phone)!;
       const existing = getUserByPhone(phoneNorm);
-      const verification = issueVerificationCode({
-        userId: existing?.id || null,
-        target: phoneNorm,
+      const verification = await deliverOtp({
         channel: 'sms',
+        to: phoneNorm,
         purpose: 'phone_login',
-        req,
+        verification: issueVerificationCode({
+          userId: existing?.id || null,
+          target: phoneNorm,
+          channel: 'sms',
+          purpose: 'phone_login',
+          req,
+        }),
       });
       res.json({
         phone: phoneNorm,
@@ -413,19 +463,24 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
   });
 
   // Forgot / Reset password (generic response prevents account enumeration)
-  app.post('/api/auth/forgot-password', otpLimiter, (req, res) => {
+  app.post('/api/auth/forgot-password', otpLimiter, async (req, res) => {
     try {
       const body = z.object({ email: z.string().email() }).parse(req.body);
       const emailNorm = body.email.trim().toLowerCase();
       const user = getUserByEmail(emailNorm);
-      let verification: ReturnType<typeof issueVerificationCode> | undefined;
+      let verification: Omit<ReturnType<typeof issueVerificationCode>, 'dispatch_code'> | undefined;
       if (user) {
-        verification = issueVerificationCode({
-          userId: user.id,
-          target: emailNorm,
+        verification = await deliverOtp({
           channel: 'email',
+          to: emailNorm,
           purpose: 'password_reset',
-          req,
+          verification: issueVerificationCode({
+            userId: user.id,
+            target: emailNorm,
+            channel: 'email',
+            purpose: 'password_reset',
+            req,
+          }),
         });
       }
       res.json({
@@ -753,8 +808,10 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
   });
 
   // G2 + Bonus: Suggestions & Preference Memory
-  app.get('/api/suggestions', requireAuth, (req, res) => {
-    res.json(getSmartSuggestions(req.user!));
+  app.get('/api/suggestions', requireAuth, async (req, res) => {
+    const base = getSmartSuggestions(req.user!);
+    const liveWeather = await fetchLiveCityWeather(req.user!.city);
+    res.json({ ...base, weather: liveWeather });
   });
 
   app.get('/api/memory/usual', requireAuth, (req, res) => {

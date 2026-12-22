@@ -176,10 +176,10 @@ describe('M1 Auth, Eval Token & Per-User Isolation', () => {
     assert.equal(okLogin.status, 200);
     assert.ok(okLogin.data.token);
 
-    // /api/health exposes honest simulation_status
+    // /api/health reports live dataset counts
     const health = await jsonReq('/api/health');
-    assert.equal(health.data.simulation_status.is_simulation_mode, true);
-    assert.equal(health.data.simulation_status.email_delivery, 'simulated-inbox');
+    assert.equal(health.data.ok, true);
+    assert.equal(health.data.dataset.restaurants, 120);
   });
 
   it('supports phone OTP login, session revocation, password reset revocation, and brute-force lockout', async () => {
