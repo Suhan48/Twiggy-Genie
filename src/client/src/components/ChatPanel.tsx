@@ -6,18 +6,22 @@ import {
   ChevronRight,
   CloudRain,
   Mic,
-  MicOff,
+  Pause,
+  Play,
   Plus,
   RotateCcw,
   Send,
   Sparkles,
   Sun,
+  Trash2,
   Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import { api, streamGenieChat } from '../api';
 import { formatEtaRange, getDishPhoto } from '../foodPhotos';
 import type {
+  CandidateDish,
   ChatMessage,
   Order,
   OrderPreview,
@@ -138,6 +142,79 @@ function ActivityAccordion({ calls }: { calls: ToolTraceEntry[] }) {
   );
 }
 
+function VoiceMessageBubble({
+  audioUrl,
+  durationSec,
+  transcript,
+}: {
+  audioUrl?: string;
+  durationSec?: number;
+  transcript: string;
+}) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+
+  function togglePlay() {
+    const el = audioRef.current;
+    if (!el) return;
+    if (playing) {
+      el.pause();
+      setPlaying(false);
+    } else {
+      el.play().then(() => setPlaying(true)).catch(() => {});
+    }
+  }
+
+  const mm = Math.floor((durationSec || 0) / 60);
+  const ss = String((durationSec || 0) % 60).padStart(2, '0');
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2.5">
+        {audioUrl ? (
+          <>
+            <audio
+              ref={audioRef}
+              src={audioUrl}
+              onEnded={() => setPlaying(false)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label={playing ? 'Pause voice message' : 'Play voice message'}
+              className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+            </button>
+          </>
+        ) : (
+          <Mic className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+        )}
+        <div className="flex items-center gap-0.5 h-4" aria-hidden="true">
+          {[6, 12, 9, 14, 7, 13, 10, 8, 12, 6, 10, 14, 8].map((h, i) => (
+            <span
+              key={i}
+              style={{ height: `${h}px` }}
+              className={`w-0.5 rounded-full ${playing ? 'bg-amber-300 animate-pulse' : 'bg-white/60'}`}
+            />
+          ))}
+        </div>
+        <span className="text-[11px] font-mono text-white/80 ml-1">
+          {durationSec ? `${mm}:${ss}` : 'Voice'}
+        </span>
+      </div>
+      <p className="text-[13px] text-white/95 leading-snug">{transcript}</p>
+    </div>
+  );
+}
+
+function formatTimer(sec: number) {
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
 export function ChatPanel({
   user,
   suggestions,
@@ -153,11 +230,24 @@ export function ChatPanel({
 }: Props) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
   const [voiceNotice, setVoiceNotice] = useState('');
   const [addingId, setAddingId] = useState('');
+
+  // True Voice Message recording state
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [liveTranscript, setLiveTranscript] = useState('');
+
   const bottomRef = useRef<HTMLDivElement>(null);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
+  const transcriptRef = useRef('');
+  const recordStartRef = useRef(0);
+  const cancelRecordingRef = useRef(false);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -170,6 +260,33 @@ export function ChatPanel({
     }
   }, [initialPrompt]);
 
+  useEffect(() => {
+    return () => {
+      cleanupStream();
+    };
+  }, []);
+
+  function cleanupStream() {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    try {
+      recognitionRef.current?.abort();
+    } catch {
+      // ignore
+    }
+    recognitionRef.current = null;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    mediaRecorderRef.current = null;
+  }
+
+  function showNotice(text: string) {
+    setVoiceNotice(text);
+    window.setTimeout(() => setVoiceNotice(''), 4500);
+  }
+
   async function quickAddDish(dishId: string) {
     setAddingId(dishId);
     try {
@@ -180,7 +297,20 @@ export function ChatPanel({
     }
   }
 
-  async function sendMessage(text: string) {
+  function speakText(text: string) {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const cleaned = text.replace(/\*\*|`|\*/g, '').replace(/\n+/g, '. ');
+    const utter = new SpeechSynthesisUtterance(cleaned);
+    utter.lang = 'en-IN';
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  }
+
+  async function sendMessage(
+    text: string,
+    voiceMeta?: { isVoice: boolean; audioUrl?: string; durationSec?: number }
+  ) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
     setInput('');
@@ -190,6 +320,9 @@ export function ChatPanel({
       id: `u_${Date.now()}`,
       role: 'user',
       content: trimmed,
+      isVoice: voiceMeta?.isVoice,
+      audioUrl: voiceMeta?.audioUrl,
+      voiceDurationSec: voiceMeta?.durationSec,
     };
     const botId = `a_${Date.now()}`;
     const placeholder: ChatMessage = {
@@ -197,9 +330,12 @@ export function ChatPanel({
       role: 'assistant',
       content: '',
       tool_calls: [],
+      candidates: [],
       streaming: true,
     };
     setMessages((prev) => [...prev, userMsg, placeholder]);
+
+    let finalText = '';
 
     try {
       await streamGenieChat({ message: trimmed, conversation_id: conversationId }, (type, data) => {
@@ -212,8 +348,14 @@ export function ChatPanel({
               m.id === botId ? { ...m, tool_calls: [...(m.tool_calls || []), entry] } : m
             )
           );
+        } else if (type === 'candidates') {
+          const items = (data.items as CandidateDish[]) || [];
+          setMessages((prev) =>
+            prev.map((m) => (m.id === botId ? { ...m, candidates: items } : m))
+          );
         } else if (type === 'delta') {
           const chunk = String(data.text || '');
+          finalText += chunk;
           setMessages((prev) =>
             prev.map((m) => (m.id === botId ? { ...m, content: m.content + chunk } : m))
           );
@@ -240,6 +382,10 @@ export function ChatPanel({
           );
         }
       });
+
+      if (voiceMeta?.isVoice && autoSpeak && finalText.trim()) {
+        speakText(finalText);
+      }
     } catch (err) {
       setMessages((prev) =>
         prev.map((m) =>
@@ -253,69 +399,185 @@ export function ChatPanel({
     }
   }
 
-  function toggleVoiceInput() {
+  async function startVoiceRecording() {
+    if (recording || busy) return;
+    cancelRecordingRef.current = false;
+    transcriptRef.current = '';
+    setLiveTranscript('');
+    setRecordSeconds(0);
+    audioChunksRef.current = [];
+
+    // 1. Start real microphone audio capture (for playable bubble + server STT fallback)
+    try {
+      if (navigator.mediaDevices?.getUserMedia) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        streamRef.current = stream;
+        if (typeof MediaRecorder !== 'undefined') {
+          const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : MediaRecorder.isTypeSupported('audio/webm')
+              ? 'audio/webm'
+              : MediaRecorder.isTypeSupported('audio/mp4')
+                ? 'audio/mp4'
+                : '';
+          const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+          mr.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+          };
+          mr.start(250);
+          mediaRecorderRef.current = mr;
+        }
+      }
+    } catch {
+      showNotice('Microphone permission was denied. Allow mic access in your browser to send voice messages.');
+      return;
+    }
+
+    // 2. Simultaneously run live SpeechRecognition for instant zero-latency transcript
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
+        continuous: boolean;
         interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onresult: (e: {
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void;
         onerror: () => void;
-        onend: () => void;
         start: () => void;
         stop: () => void;
+        abort: () => void;
       };
       webkitSpeechRecognition?: new () => {
         lang: string;
+        continuous: boolean;
         interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onresult: (e: {
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void;
         onerror: () => void;
-        onend: () => void;
         start: () => void;
         stop: () => void;
+        abort: () => void;
       };
     };
-
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-
     const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!Rec) {
-      setVoiceNotice('Voice ordering is supported in Chrome and Edge.');
-      setTimeout(() => setVoiceNotice(''), 3500);
-      return;
+    if (Rec) {
+      try {
+        const rec = new Rec();
+        rec.lang = 'en-IN';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.onresult = (e) => {
+          let full = '';
+          for (let i = 0; i < e.results.length; i++) {
+            full += e.results[i][0].transcript + ' ';
+          }
+          const clean = full.trim();
+          transcriptRef.current = clean;
+          setLiveTranscript(clean);
+        };
+        rec.onerror = () => {};
+        rec.start();
+        recognitionRef.current = rec;
+      } catch {
+        // MediaRecorder still works cleanly with /api/agent/voice
+      }
     }
 
-    const rec = new Rec();
-    rec.lang = 'en-IN';
-    rec.interimResults = false;
-    rec.onresult = (e) => {
-      const transcript = e.results?.[0]?.[0]?.transcript || '';
-      if (transcript) setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-    };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    recognitionRef.current = rec;
-    setListening(true);
-    rec.start();
+    recordStartRef.current = Date.now();
+    setRecording(true);
+    timerRef.current = window.setInterval(() => {
+      setRecordSeconds(Math.floor((Date.now() - recordStartRef.current) / 1000));
+    }, 500);
   }
 
-  function speakText(text: string) {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const cleaned = text.replace(/\*\*|`|\*/g, '');
-    const utter = new SpeechSynthesisUtterance(cleaned);
-    utter.lang = 'en-IN';
-    utter.rate = 1.02;
-    window.speechSynthesis.speak(utter);
+  function cancelVoiceRecording() {
+    cancelRecordingRef.current = true;
+    try {
+      mediaRecorderRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    cleanupStream();
+    setRecording(false);
+    setLiveTranscript('');
+    setRecordSeconds(0);
+  }
+
+  async function finishAndSendVoice() {
+    if (!recording) return;
+    const durationSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+
+    // Allow SpeechRecognition one tiny beat to flush final words
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
+    }
+
+    const mr = mediaRecorderRef.current;
+    const audioBlob: Blob | null = await new Promise((resolve) => {
+      if (!mr || mr.state === 'inactive') {
+        resolve(audioChunksRef.current.length ? new Blob(audioChunksRef.current, { type: 'audio/webm' }) : null);
+        return;
+      }
+      mr.onstop = () => {
+        const mime = mr.mimeType || 'audio/webm';
+        resolve(audioChunksRef.current.length ? new Blob(audioChunksRef.current, { type: mime }) : null);
+      };
+      try {
+        mr.stop();
+      } catch {
+        resolve(null);
+      }
+    });
+
+    await new Promise((r) => setTimeout(r, 180));
+    const spokenText = transcriptRef.current.trim();
+    cleanupStream();
+    setRecording(false);
+    setLiveTranscript('');
+    setRecordSeconds(0);
+
+    if (cancelRecordingRef.current) return;
+
+    const audioUrl = audioBlob ? URL.createObjectURL(audioBlob) : undefined;
+
+    if (spokenText) {
+      await sendMessage(spokenText, { isVoice: true, audioUrl, durationSec });
+      return;
+    }
+
+    // Fallback to server-side Gemini/Whisper audio transcription when browser speech recognition produced no text
+    if (audioBlob) {
+      try {
+        const dataUrl: string = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(audioBlob);
+        });
+        const resp = await api.transcribeVoice({
+          audio_base64: dataUrl,
+          mime_type: audioBlob.type || 'audio/webm',
+        });
+        if (resp.transcript) {
+          await sendMessage(resp.transcript, { isVoice: true, audioUrl, durationSec });
+        } else {
+          showNotice('Could not hear clear speech. Please try recording again.');
+        }
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : 'Could not transcribe voice message.');
+      }
+    } else {
+      showNotice('No audio captured. Please speak closer to your microphone.');
+    }
   }
 
   const quickChips = suggestions?.recommended_prompts?.slice(0, 4) || [
     'Something spicy under ₹300 arriving fast',
     'Kuch tasty veg dikhao under ₹350',
-    'A light healthy lunch',
+    'Show me top rated dishes',
     'A dessert under ₹200',
   ];
 
@@ -340,6 +602,19 @@ export function ChatPanel({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setAutoSpeak((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer ${
+              autoSpeak
+                ? 'bg-[#efeae0] border-[#d9d0c1] text-[#17211c]'
+                : 'bg-white border-[#e4ded2] text-[#7a7f78]'
+            }`}
+            title="Speak replies automatically after voice messages"
+          >
+            {autoSpeak ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+            Voice replies
+          </button>
           <span className="px-2.5 py-0.5 rounded-full bg-[#e6efe9] text-[#2b6a4b] font-semibold text-[11px] capitalize">
             {user.diet === 'veg' ? 'Vegetarian' : user.diet}
           </span>
@@ -354,7 +629,7 @@ export function ChatPanel({
               onClick={() => { setMessages([]); setConversationId(''); }}
               className="ml-1 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[#5c635e] hover:bg-[#efeae0] cursor-pointer"
             >
-              <RotateCcw className="w-3 h-3" /> New chat
+              <RotateCcw className="w-3 h-3" /> New
             </button>
           )}
         </div>
@@ -364,18 +639,17 @@ export function ChatPanel({
       <div className="flex-1 overflow-y-auto thin-scroll px-5 md:px-8 py-6" aria-live="polite">
         {messages.length === 0 ? (
           <div className="max-w-4xl mx-auto space-y-8 pb-4">
-            {/* Editorial AI Hero */}
             <div className="grid md:grid-cols-12 gap-6 items-center">
               <div className="md:col-span-7 space-y-3">
                 <p className="text-[11px] uppercase tracking-[0.2em] font-semibold text-[#c4542d]">
-                  Twiggy Genie · Personal Ordering
+                  Twiggy Genie · Voice & Chat Ordering
                 </p>
                 <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#17211c] leading-[1.12]">
-                  Good {suggestions?.meal_slot === 'Breakfast' ? 'morning' : suggestions?.meal_slot === 'Lunch' ? 'afternoon' : 'evening'}, {user.name.split(' ')[0]}. What sounds good tonight?
+                  Good {suggestions?.meal_slot === 'Breakfast' ? 'morning' : suggestions?.meal_slot === 'Lunch' ? 'afternoon' : 'evening'}, {user.name.split(' ')[0]}. What sounds good?
                 </h1>
                 <p className="text-sm text-[#5c635e] leading-relaxed max-w-lg">
                   {suggestions?.weather.advisory ||
-                    'Ask in English or Hinglish for anything by mood, budget, spice level, or arrival time. Genie builds your cart safely and waits for your confirmation.'}
+                    'Type or send a voice message in English or Hinglish — ask by mood, dish, budget, or time.'}
                 </p>
               </div>
 
@@ -383,53 +657,93 @@ export function ChatPanel({
                 <div className="relative h-44 md:h-48 rounded-3xl overflow-hidden border border-[#e4ded2] shadow-sm">
                   <img
                     src="/images/dining-hero.jpg"
-                    alt="Warm freshly prepared Indian meal spread"
+                    alt="Freshly prepared Indian dishes arranged on linen"
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#17211c]/65 via-transparent to-transparent" />
                   <p className="absolute bottom-3 left-4 right-4 text-xs text-white/95 font-medium">
-                    120 kitchens across 6 cities, filtered to your profile
+                    120 kitchens across 6 cities, tailored to your profile
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* Inline natural-language order bar right on the hero */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendMessage(input);
-              }}
-              className="rounded-2xl bg-white border border-[#ddd5c7] shadow-[0_8px_28px_rgba(23,33,28,0.06)] p-2 flex items-center gap-2"
-            >
-              <button
-                type="button"
-                onClick={toggleVoiceInput}
-                aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-                className={`p-3 rounded-xl transition shrink-0 cursor-pointer ${
-                  listening
-                    ? 'bg-rose-600 text-white animate-pulse'
-                    : 'bg-[#f7f5f0] text-[#5c635e] hover:bg-[#efeae0]'
-                }`}
-              >
-                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </button>
-              <input
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder='Try "something spicy under ₹300 arriving in 30 minutes"'
-                className="flex-1 bg-transparent px-2 py-2 text-sm text-[#17211c] placeholder:text-[#8c918b] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={busy || !input.trim()}
-                className="inline-flex items-center gap-1.5 bg-[#17211c] hover:bg-[#23322a] disabled:opacity-45 text-white text-xs font-semibold px-5 py-3 rounded-xl transition cursor-pointer shrink-0"
-              >
-                Ask Genie <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </form>
+            {voiceNotice && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs px-4 py-2.5">
+                {voiceNotice}
+              </div>
+            )}
 
-            {/* Quick request prompts */}
+            {/* Inline command bar with real Voice Message recorder */}
+            {recording ? (
+              <div className="rounded-2xl bg-[#17211c] text-white p-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                  <span className="font-mono text-xs font-semibold shrink-0">{formatTimer(recordSeconds)}</span>
+                  <div className="flex items-center gap-0.5 h-5 shrink-0" aria-hidden="true">
+                    {[8, 16, 10, 18, 12, 16, 8, 14, 10, 16].map((h, i) => (
+                      <span
+                        key={i}
+                        style={{ height: `${h}px` }}
+                        className="w-0.5 rounded-full bg-[#e98e6a] animate-pulse"
+                      />
+                    ))}
+                  </div>
+                  <p className="text-xs text-white/85 truncate">
+                    {liveTranscript || 'Listening… speak your order'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={cancelVoiceRecording}
+                    className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                    aria-label="Cancel recording"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={finishAndSendVoice}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#c4542d] hover:bg-[#a64321] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Send voice
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendMessage(input);
+                }}
+                className="rounded-2xl bg-white border border-[#ddd5c7] shadow-[0_8px_28px_rgba(23,33,28,0.06)] p-2 flex items-center gap-2"
+              >
+                <button
+                  type="button"
+                  onClick={startVoiceRecording}
+                  aria-label="Record voice message"
+                  title="Send a voice message"
+                  className="p-3 rounded-xl bg-[#f7f5f0] hover:bg-[#efeae0] text-[#c4542d] transition shrink-0 cursor-pointer"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+                <input
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder='Ask anything — "show cheap options", "comfort food tonight", or tap mic to speak'
+                  className="flex-1 bg-transparent px-2 py-2 text-sm text-[#17211c] placeholder:text-[#8c918b] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || !input.trim()}
+                  className="inline-flex items-center gap-1.5 bg-[#17211c] hover:bg-[#23322a] disabled:opacity-45 text-white text-xs font-semibold px-5 py-3 rounded-xl transition cursor-pointer shrink-0"
+                >
+                  Ask Genie <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            )}
+
             <div className="flex flex-wrap gap-2">
               {quickChips.map((chip, idx) => (
                 <button
@@ -443,7 +757,6 @@ export function ChatPanel({
               ))}
             </div>
 
-            {/* Repeat your usual card with real photo */}
             {suggestions && suggestions.usual.length > 0 && (
               <div className="rounded-3xl bg-white border border-[#e4ded2] p-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
                 <div className="flex items-center gap-4 min-w-0">
@@ -474,7 +787,6 @@ export function ChatPanel({
               </div>
             )}
 
-            {/* Real photography curated dish picks */}
             {featuredDishes.length > 0 && (
               <section className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -545,10 +857,18 @@ export function ChatPanel({
               >
                 {msg.role === 'user' ? (
                   <div className="max-w-[82%] bg-[#17211c] text-white px-4 py-2.5 rounded-2xl rounded-br-sm text-[14px] leading-relaxed">
-                    {msg.content}
+                    {msg.isVoice ? (
+                      <VoiceMessageBubble
+                        audioUrl={msg.audioUrl}
+                        durationSec={msg.voiceDurationSec}
+                        transcript={msg.content}
+                      />
+                    ) : (
+                      msg.content
+                    )}
                   </div>
                 ) : (
-                  <div className="max-w-[92%] w-full space-y-2">
+                  <div className="max-w-[94%] w-full space-y-2">
                     <div className="flex items-start gap-2.5">
                       <div className="w-7 h-7 rounded-full bg-[#c4542d] text-white flex items-center justify-center shrink-0 mt-0.5">
                         <Sparkles className="w-3.5 h-3.5" />
@@ -560,11 +880,43 @@ export function ChatPanel({
                           ) : (
                             <div className="flex items-center gap-2 text-xs text-[#64695f]">
                               <span className="w-2 h-2 rounded-full bg-[#c4542d] animate-pulse-dot" />
-                              Curating safe options for you…
+                              Searching options for you…
                             </div>
                           )}
 
-                          {/* Rich photographic order preview inside chat */}
+                          {/* Inline tappable photo cards when Genie suggests dishes */}
+                          {msg.candidates && msg.candidates.length > 0 && (
+                            <div className="mt-3.5 grid sm:grid-cols-2 gap-2.5">
+                              {msg.candidates.map((c) => (
+                                <div
+                                  key={c.dish_id}
+                                  className="rounded-xl border border-[#e4ded2] bg-[#faf8f4] p-2.5 flex items-center gap-2.5"
+                                >
+                                  <img
+                                    src={getDishPhoto(c.name, c.cuisine)}
+                                    alt={c.name}
+                                    className="w-14 h-14 rounded-lg object-cover shrink-0 border border-[#e4ded2]"
+                                  />
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-xs font-semibold text-[#17211c] truncate">{c.name}</p>
+                                    <p className="text-[10.5px] text-[#64695f] truncate">{c.restaurant_name}</p>
+                                    <div className="flex items-center justify-between mt-1">
+                                      <span className="text-xs font-bold text-[#17211c]">₹{c.price}</span>
+                                      <button
+                                        type="button"
+                                        disabled={addingId === c.dish_id}
+                                        onClick={() => quickAddDish(c.dish_id)}
+                                        className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-[#17211c] text-white text-[10.5px] font-semibold cursor-pointer"
+                                      >
+                                        <Plus className="w-2.5 h-2.5" /> Add
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
                           {msg.preview && (
                             <div className="mt-3.5 rounded-2xl border border-[#e4ded2] bg-[#faf8f4] p-3.5 space-y-3">
                               <div className="flex items-center gap-3">
@@ -642,50 +994,72 @@ export function ChatPanel({
         <div ref={bottomRef} />
       </div>
 
-      {/* Persistent bottom composer during active conversations */}
+      {/* Persistent bottom composer during active chat */}
       {messages.length > 0 && (
         <div className="p-3.5 bg-white border-t border-[#e4ded2]">
           {voiceNotice && (
-            <p className="text-[11px] text-amber-700 mb-2 text-center">{voiceNotice}</p>
+            <p className="text-[11px] text-amber-800 mb-2 text-center">{voiceNotice}</p>
           )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              sendMessage(input);
-            }}
-            className="max-w-3xl mx-auto flex items-center gap-2"
-          >
-            <button
-              type="button"
-              onClick={toggleVoiceInput}
-              aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-              className={`p-2.5 rounded-full border transition shrink-0 cursor-pointer ${
-                listening
-                  ? 'bg-rose-600 border-rose-600 text-white animate-pulse'
-                  : 'bg-[#f7f5f0] border-[#e4ded2] text-[#5c635e] hover:bg-[#efeae0]'
-              }`}
+          {recording ? (
+            <div className="max-w-3xl mx-auto rounded-full bg-[#17211c] text-white px-4 py-2 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                <span className="font-mono text-xs shrink-0">{formatTimer(recordSeconds)}</span>
+                <p className="text-xs text-white/85 truncate">
+                  {liveTranscript || 'Listening… speak now'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={cancelVoiceRecording}
+                  className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
+                  aria-label="Cancel voice message"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={finishAndSendVoice}
+                  className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-[#c4542d] hover:bg-[#a64321] text-xs font-semibold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" /> Send
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendMessage(input);
+              }}
+              className="max-w-3xl mx-auto flex items-center gap-2"
             >
-              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            </button>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={
-                listening
-                  ? 'Listening…'
-                  : 'Ask to swap a dish, make it two, or order something new…'
-              }
-              className="flex-1 rounded-full border border-[#dfd9cc] bg-[#faf9f6] focus:bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#c4542d]/25 focus:border-[#c4542d]"
-            />
-            <button
-              type="submit"
-              disabled={busy || !input.trim()}
-              aria-label="Send message"
-              className="inline-flex items-center gap-1.5 bg-[#17211c] hover:bg-[#23322a] disabled:opacity-45 text-white font-semibold text-xs px-5 py-2.5 rounded-full transition cursor-pointer shrink-0"
-            >
-              <Send className="w-3.5 h-3.5" /> Send
-            </button>
-          </form>
+              <button
+                type="button"
+                onClick={startVoiceRecording}
+                aria-label="Record voice message"
+                title="Send a voice message"
+                className="p-2.5 rounded-full border bg-[#f7f5f0] border-[#e4ded2] text-[#c4542d] hover:bg-[#efeae0] transition shrink-0 cursor-pointer"
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder='Ask anything, swap items, say "the first one", or tap mic to speak…'
+                className="flex-1 rounded-full border border-[#dfd9cc] bg-[#faf9f6] focus:bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#c4542d]/25 focus:border-[#c4542d]"
+              />
+              <button
+                type="submit"
+                disabled={busy || !input.trim()}
+                aria-label="Send message"
+                className="inline-flex items-center gap-1.5 bg-[#17211c] hover:bg-[#23322a] disabled:opacity-45 text-white font-semibold text-xs px-5 py-2.5 rounded-full transition cursor-pointer shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" /> Send
+              </button>
+            </form>
+          )}
         </div>
       )}
     </div>

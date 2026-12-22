@@ -10,20 +10,26 @@ export interface ToolTraceEntry {
   error?: string;
 }
 
+export interface CandidateDish {
+  dish_id: string;
+  name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  price: number;
+  spice_level: number;
+  eta_minutes: number;
+  rating: number;
+  veg_type: 'veg' | 'egg' | 'nonveg';
+  jain_friendly: boolean;
+}
+
 export interface ConversationState {
   last_restaurant_id?: string;
   last_restaurant_name?: string;
   last_dish_id?: string;
   last_dish_name?: string;
-  last_candidates?: Array<{
-    dish_id: string;
-    name: string;
-    restaurant_id: string;
-    restaurant_name: string;
-    price: number;
-    spice_level: number;
-    eta_minutes: number;
-  }>;
+  last_candidates?: CandidateDish[];
   pending_confirmation_id?: string;
   pending_total?: number;
   pending_requires_high_value_ack?: boolean;
@@ -34,7 +40,17 @@ export interface ConversationState {
 }
 
 export interface AgentEvent {
-  type: 'meta' | 'tool_call' | 'tool_result' | 'delta' | 'preview' | 'order_placed' | 'cart_updated' | 'done' | 'error';
+  type:
+    | 'meta'
+    | 'tool_call'
+    | 'tool_result'
+    | 'delta'
+    | 'candidates'
+    | 'preview'
+    | 'order_placed'
+    | 'cart_updated'
+    | 'done'
+    | 'error';
   data: Record<string, unknown>;
 }
 
@@ -42,6 +58,7 @@ export interface AgentRunResult {
   engine: string;
   reply: string;
   tool_calls: ToolTraceEntry[];
+  candidates: CandidateDish[];
   preview: OrderPreviewDTO | null;
   order_placed: OrderDTO | null;
   cart_updated: boolean;

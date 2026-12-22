@@ -214,12 +214,30 @@ export interface ToolTraceEntry {
   error?: string;
 }
 
+export interface CandidateDish {
+  dish_id: string;
+  name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  price: number;
+  spice_level: number;
+  eta_minutes: number;
+  rating: number;
+  veg_type: 'veg' | 'egg' | 'nonveg';
+  jain_friendly: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  isVoice?: boolean;
+  audioUrl?: string;
+  voiceDurationSec?: number;
   engine?: string;
   tool_calls?: ToolTraceEntry[];
+  candidates?: CandidateDish[];
   preview?: OrderPreview | null;
   order_placed?: Order | null;
   latency_ms?: number;

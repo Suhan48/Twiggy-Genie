@@ -608,6 +608,71 @@ describe('M4 Genie Multi-turn Agent & Bonus Group Orders', () => {
     assert.equal(r4.data.order_placed.status, 'PLACED');
   });
 
+  it('handles broad conversational prompts, typos, browse + ordinal selection, profile Q&A, remove, and voice endpoint', async () => {
+    const token = await createEvalToken({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 400 });
+
+    // Greeting returns real candidate cards
+    const greet = await jsonReq('/api/agent/chat', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'hi there', stream: false }),
+    });
+    assert.equal(greet.status, 200);
+    assert.ok(greet.data.candidates.length >= 1);
+
+    const convId = greet.data.conversation_id;
+
+    // Profile Q&A
+    const prof = await jsonReq('/api/agent/chat', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'what am I allergic to?', conversation_id: convId, stream: false }),
+    });
+    assert.match(prof.data.reply, /peanut/i);
+
+    // Browse request ("show me cheap options") returns photo dish candidates
+    const browse = await jsonReq('/api/agent/chat', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'show me cheap options under 250', conversation_id: convId, stream: false }),
+    });
+    assert.ok(browse.data.candidates.length >= 1);
+
+    // Ordinal pick ("add the first one") puts item in bag and previews
+    const pick = await jsonReq('/api/agent/chat', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'add the first one', conversation_id: convId, stream: false }),
+    });
+    assert.ok(pick.data.preview);
+    assert.equal(pick.data.preview.items[0].quantity, 1);
+
+    // "add one more" bumps quantity to 2
+    const more = await jsonReq('/api/agent/chat', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'add one more', conversation_id: convId, stream: false }),
+    });
+    assert.equal(more.data.preview.items[0].quantity, 2);
+
+    // Typo handling ("masla dosa")
+    const typo = await jsonReq('/api/agent/chat', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'get me a masla dosa', conversation_id: convId, stream: false }),
+    });
+    assert.ok(typo.data.preview);
+
+    // Voice transcript endpoint pass-through
+    const voice = await jsonReq('/api/agent/voice', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ transcript: 'show me desserts under 200' }),
+    });
+    assert.equal(voice.status, 200);
+    assert.equal(voice.data.transcript, 'show me desserts under 200');
+  });
+
   it('enforces host diet/allergen locks in shareable group orders', async () => {
     const hostToken = await createEvalToken({ diet: 'jain', allergens: ['gluten'], city: 'Bengaluru', budget: 1000 });
     const grp = await jsonReq('/api/group-orders', {

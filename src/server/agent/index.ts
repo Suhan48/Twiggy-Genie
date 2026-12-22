@@ -203,6 +203,7 @@ export async function runGenieAgent(params: {
   const assistantMeta = {
     engine: runResult.engine,
     tool_calls: runResult.tool_calls,
+    candidates: runResult.candidates,
     preview: runResult.preview,
     order_placed: runResult.order_placed,
     latency_ms: runResult.latency_ms,
@@ -227,6 +228,9 @@ export async function runGenieAgent(params: {
     const tokens = runResult.reply.match(/\S+\s*/g) || [runResult.reply];
     for (const chunk of tokens) {
       params.emit({ type: 'delta', data: { text: chunk } });
+    }
+    if (runResult.candidates && runResult.candidates.length > 0) {
+      params.emit({ type: 'candidates', data: { items: runResult.candidates } });
     }
     if (runResult.preview) {
       params.emit({ type: 'preview', data: runResult.preview as unknown as Record<string, unknown> });

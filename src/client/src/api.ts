@@ -235,6 +235,12 @@ export const api = {
 
   checkoutGroupOrder: (code: string) =>
     request<{ cart: Cart; preview: OrderPreview }>(`/api/group-orders/${encodeURIComponent(code)}/checkout`, { method: 'POST' }),
+
+  transcribeVoice: (body: { audio_base64?: string; mime_type?: string; transcript?: string }) =>
+    request<{ transcript: string; provider: string }>('/api/agent/voice', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
 
 export async function streamGenieChat(

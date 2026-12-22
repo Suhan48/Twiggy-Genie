@@ -288,6 +288,7 @@ export async function runLlmAgent(params: {
     engine: `${llm.provider}:${llm.model}`,
     reply: finalReply || 'Done! Let me know what you would like to do next.',
     tool_calls: trace,
+    candidates: [],
     preview,
     order_placed: orderPlaced,
     cart_updated: cartUpdated,

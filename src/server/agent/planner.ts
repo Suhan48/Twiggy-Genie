@@ -1,29 +1,52 @@
 import type { UserProfile } from '../auth.js';
 import type { OrderDTO, OrderPreviewDTO, RestaurantDTO, DishDTO } from '../commerce.js';
 import { CONFIG } from '../config.js';
+import { getDb } from '../db.js';
 import { checkAllergenSafety, checkDietCompatibility, normalizeAllergens } from '../guardrails.js';
-import type { AgentRunResult, ConversationState, McpCallFn, ToolTraceEntry } from './types.js';
+import type {
+  AgentRunResult,
+  CandidateDish,
+  ConversationState,
+  McpCallFn,
+  ToolTraceEntry,
+} from './types.js';
 
 interface ParsedIntent {
   raw: string;
   lower: string;
   isConfirmYes: boolean;
   isConfirmNo: boolean;
+  isGreeting: boolean;
+  isThanks: boolean;
+  isHelp: boolean;
+  isProfileQuery: boolean;
+  isHistoryQuery: boolean;
+  isBrowseQuery: boolean;
+  isMenuQuery: boolean;
   isTrack: boolean;
   isCancelOrder: boolean;
   isViewCart: boolean;
   isClearCart: boolean;
+  isRemoveItem: boolean;
+  removeTarget?: string;
   isUsual: boolean;
   isMakeItTwo: boolean;
+  isAddOneMore: boolean;
   isSwap: boolean;
+  isPickOrdinal?: number; // 0-based index into last_candidates
   isLessSpicy: boolean;
   isMoreSpicy: boolean;
   isSpicy: boolean;
   isLight: boolean;
+  isCheap: boolean;
+  isTopRated: boolean;
   isDessert: boolean;
   isFastEta: boolean;
+  isWarmComfort: boolean;
+  isSnackCraving: boolean;
   maxEta?: number;
   maxPrice?: number;
+  minRating?: number;
   quantity: number;
   vegMentioned: boolean;
   jainMentioned: boolean;
@@ -33,18 +56,19 @@ interface ParsedIntent {
   swapTarget?: string;
   orderIdMatch?: string;
   explicitAllergensMentioned: string[];
-  isAmbiguous: boolean;
+  wantsOrderAction: boolean;
+  isStrictVague: boolean;
 }
 
 const CUISINE_KEYWORDS: Array<[RegExp, string]> = [
-  [/\b(chinese|noodle|fried rice|manchurian|chilli|hakka|schezwan|momos)\b/i, 'Chinese'],
-  [/\b(south indian|dosa|idli|vada|upma|uttapam|sambar|chettinad)\b/i, 'South Indian'],
-  [/\b(north indian|paneer|dal|naan|roti|paratha|butter chicken|tikka|kadai|chole|rajma|curry)\b/i, 'North Indian'],
-  [/\b(biryani|pulao|hyderabadi)\b/i, 'Biryani'],
-  [/\b(dessert|sweet|gulab jamun|ice cream|kulfi|halwa|cake|brownie|meetha|mithai|rasmalai)\b/i, 'Desserts'],
-  [/\b(street food|chaat|bhel|pani puri|pav bhaji|samosa|kathi|roll|vada pav|pakora)\b/i, 'Street Food'],
-  [/\b(healthy|salad|bowl|grilled|soup|oats|sprout|light)\b/i, 'Healthy'],
-  [/\b(seafood|fish|prawn|prawns|shrimp|crab|lobster|coastal)\b/i, 'Seafood'],
+  [/\b(chinese|noodles?|fried ?rice|manchurian|chilli|hakka|schezwan|momos?|chow ?mein|indo[- ]chinese|asian|oriental)\b/i, 'Chinese'],
+  [/\b(south ?indian|dosa|dosai|idli|idly|vada|wada|upma|uttapam|sambar|chettinad|pongal|tiffins?|filter coffee|south ka)\b/i, 'South Indian'],
+  [/\b(north ?indian|paneer|dal|naan|roti|paratha|butter chicken|tikka|kadai|chole|rajma|curry|gravy|sabji|sabzi|thali|punjabi|tandoor|makhani)\b/i, 'North Indian'],
+  [/\b(biryani|biriyani|bryani|pulao|pulav|hyderabadi|dum)\b/i, 'Biryani'],
+  [/\b(desserts?|sweets?|gulab ?jamun|ice ?cream|kulfi|halwa|cake|brownie|meetha|mithai|rasmalai|pastry|sugar|treat|kheer)\b/i, 'Desserts'],
+  [/\b(street ?food|chaat|chat|bhel|pani ?puri|gol ?gappa|pav ?bhaji|samosa|kathi|rolls?|wrap|vada ?pav|pakora|snack|snacks|chatpata|tangy|crispy|crunchy|munchies|evening tea|chai)\b/i, 'Street Food'],
+  [/\b(healthy|salad|bowl|grilled|soup|oats|sprout|light|diet|protein|gym|fit|fitness|clean|low ?cal|weight ?loss|fresh|nutritious|halka|detox)\b/i, 'Healthy'],
+  [/\b(seafood|sea ?food|fish|prawns?|shrimp|crab|lobster|coastal|machli|jhinga)\b/i, 'Seafood'],
 ];
 
 const DISH_KEYWORDS = [
@@ -67,11 +91,14 @@ const DISH_KEYWORDS = [
   'medu vada',
   'rava upma',
   'bhel puri',
+  'pani puri',
   'gulab jamun',
+  'rasmalai',
   'aloo paratha',
   'dal makhani',
   'dal tadka',
   'chicken kathi roll',
+  'kathi roll',
   'chettinad chicken',
   'biryani',
   'paneer',
@@ -92,7 +119,51 @@ const DISH_KEYWORDS = [
   'paratha',
   'dal',
   'chaat',
+  'bhel',
+  'roll',
 ];
+
+const TYPO_MAP: Array<[RegExp, string]> = [
+  [/\bbiry?ni\b|\bbriyani\b|\bbiriyani\b|\bbryani\b/gi, 'biryani'],
+  [/\bpaner\b|\bpanir\b|\bpanner\b/gi, 'paneer'],
+  [/\bchiken\b|\bchikn\b|\bchkn\b/gi, 'chicken'],
+  [/\bmasla\b|\bmaslaa\b/gi, 'masala'],
+  [/\bdosaa\b|\bdsosa\b|\bdosai\b/gi, 'dosa'],
+  [/\bidly\b|\bedli\b/gi, 'idli'],
+  [/\bparota\b|\bparotta\b|\bprantha\b/gi, 'paratha'],
+  [/\bnoodels?\b|\bnudels?\b/gi, 'noodles'],
+  [/\bfriedrice\b/gi, 'fried rice'],
+  [/\bdeserts?\b|\bdessrt\b/gi, 'dessert'],
+  [/\bbhukh\b|\bbhook\b|\bbhookh\b/gi, 'hungry'],
+  [/\bmirchi\b|\bteekha\b|\btikha\b/gi, 'spicy'],
+  [/\bsasta\b|\bbudget\b|\bbroke\b|\baffordable\b|\bcheap\b|\bpocket[- ]friendly\b/gi, 'cheap'],
+];
+
+function normalizeTextForNlu(raw: string): string {
+  let out = raw.toLowerCase();
+  for (const [rx, repl] of TYPO_MAP) {
+    out = out.replace(rx, repl);
+  }
+  return out;
+}
+
+function getDistinctCatalogNames(): { dishes: string[]; restaurants: Array<{ id: string; name: string }> } {
+  try {
+    const db = getDb();
+    const dishRows = db
+      .prepare("SELECT DISTINCT name FROM dishes WHERE name NOT LIKE '%(%'")
+      .all() as unknown as Array<{ name: string }>;
+    const restRows = db
+      .prepare('SELECT id, name FROM restaurants')
+      .all() as unknown as Array<{ id: string; name: string }>;
+    return {
+      dishes: dishRows.map((d) => d.name.toLowerCase()),
+      restaurants: restRows,
+    };
+  } catch {
+    return { dishes: [], restaurants: [] };
+  }
+}
 
 function extractQuantity(lower: string): number {
   const wordMap: Record<string, number> = {
@@ -114,87 +185,138 @@ function extractQuantity(lower: string): number {
     das: 10,
   };
 
-  // Explicit "for two" / "10 paneer biryanis" / "order 10" / "make it 3"
-  const numMatch = lower.match(/\b(?:order|want|get|add|buy|give me|make it|kar do)?\s*(\d{1,2})\s+(?:plates?|bowls?|boxes?|pcs?|pieces?|x\b)?\s*[a-z]/i);
+  const numMatch = lower.match(
+    /\b(?:order|want|get|add|buy|give me|make it|kar do|send)?\s*(\d{1,2})\s+(?:plates?|bowls?|boxes?|pcs?|pieces?|orders?|servings?|x\b)?\s*[a-z]/i
+  );
   if (numMatch) {
     const val = Number(numMatch[1]);
-    // Avoid confusing "under 300" or "in 30 minutes" with quantity
     const after = lower.slice((numMatch.index || 0) + numMatch[0].length - 1);
-    if (!/^(minute|min|rs|rupee|inr|₹)/.test(after) && val >= 1 && val <= 30) {
-      const before = lower.slice(Math.max(0, (numMatch.index || 0) - 12), numMatch.index || 0);
-      if (!/(under|below|less than|within|in|max|upto|up to|₹|rs\.?)\s*$/.test(before)) {
+    if (!/^(minute|min|rs|rupee|buck|inr|₹|star|people|person|of|st|nd|rd|th)/.test(after) && val >= 1 && val <= 30) {
+      const before = lower.slice(Math.max(0, (numMatch.index || 0) - 14), numMatch.index || 0);
+      if (!/(under|below|less than|within|in|max|upto|up to|around|about|have|only|budget|₹|rs\.?|#)\s*$/.test(before)) {
         return val;
       }
     }
   }
-  const makeIt = lower.match(/\b(?:make it|do it|kar do|set qty to)\s+(\d{1,2}|one|two|three|four|five|do|teen|ek)\b/);
-  if (makeIt) {
-    return wordMap[makeIt[1]] || Number(makeIt[1]) || 1;
-  }
-  if (/\bfor two\b|\bdo plate\b|\b2 plate|\bdouble\b|\bmake it two\b/.test(lower)) return 2;
-  if (/\bfor three\b|\bteen plate\b/.test(lower)) return 3;
-  if (/\bfor four\b|\bchar plate\b/.test(lower)) return 4;
+  const makeIt = lower.match(/\b(?:make it|do it|kar do|set (?:qty|quantity) to|want)\s+(\d{1,2}|one|two|three|four|five|do|teen|ek)\b/);
+  if (makeIt) return wordMap[makeIt[1]] || Number(makeIt[1]) || 1;
+  if (/\bfor two\b|\b2 people\b|\bdo plate\b|\bdouble\b|\bmake it two\b|\btwo of them\b/.test(lower)) return 2;
+  if (/\bfor three\b|\b3 people\b|\bteen plate\b/.test(lower)) return 3;
+  if (/\bfor four\b|\b4 people\b|\bchar plate\b/.test(lower)) return 4;
   return 1;
 }
 
 function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
   const raw = text.trim();
-  const lower = raw.toLowerCase();
+  const lower = normalizeTextForNlu(raw);
+
+  const isGreeting =
+    /^(hi|hello|hey|hii+|heyy+|yo|namaste|good morning|good afternoon|good evening|hola|sup)(?:\s+(?:there|genie|twiggy|friend|buddy|bot|assistant|how are you|what'?s up))?\b[!.? ]*$/i.test(
+      raw.trim()
+    );
+  const isThanks =
+    /^(thanks|thank you|thx|ty|shukriya|dhanyawad|awesome|great|nice|cool|perfect)\b[!. ]*$/i.test(
+      raw.trim()
+    ) && !state.pending_confirmation_id;
+  const isHelp =
+    /\b(what can you do|how (does this|do you) work|help me|who are you|capabilities|guide me)\b/i.test(
+      lower
+    );
+  const isProfileQuery =
+    /\b(my profile|my diet|my allerg|what am i allergic|my address|where do you deliver|my budget|what'?s my preference|what are my preferences|show my profile|account details)\b/i.test(
+      lower
+    );
+  const isHistoryQuery =
+    /\b(order history|past orders|previous orders|what did i order|all my orders|recent orders|my orders)\b/i.test(
+      lower
+    );
 
   const isConfirmYes =
-    /^(yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|go ahead|place it|place order|order it|proceed|haan|ha|hanji|haanji|done|kar do|order kar do|haan order kar do|yes place it|yes confirm|yes,? i confirm)\b[!. ]*$/i.test(
+    /^(yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|go ahead|place it|place order|order it|proceed|haan|ha|hanji|haanji|done|kar do|order kar do|haan order kar do|yes place it|yes confirm|yes,? i confirm|book it|do it)\b[!. ]*$/i.test(
       lower
     ) ||
-    (/\b(yes|haan|confirm|proceed|place (the |my )?order)\b/i.test(lower) &&
+    (/\b(yes|haan|confirm|proceed|place (the |my )?order|go ahead)\b/i.test(lower) &&
       Boolean(state.pending_confirmation_id) &&
       !/\b(no|not|don't|cancel|stop|wait|change|swap|remove)\b/i.test(lower));
 
   const isConfirmNo =
-    /^(no|nope|nah|nahi|cancel|stop|don't order|never mind|wait)\b/i.test(lower) &&
+    /^(no|nope|nah|nahi|cancel|stop|don't order|never mind|wait|skip|not now)\b/i.test(lower) &&
     Boolean(state.pending_confirmation_id);
 
   const orderIdMatch = raw.match(/\b(ORD-[A-Z0-9]{4,12})\b/i)?.[1]?.toUpperCase();
-  const isTrack = /\b(track|status|where is my order|mera order|order kahan|update on order)\b/i.test(lower);
-  const isCancelOrder = /\b(cancel (my )?order|cancel ord-|order cancel)\b/i.test(lower);
-  const isViewCart = /\b(view cart|show cart|what'?s in my cart|my cart|cart dikhao|check cart)\b/i.test(lower);
-  const isClearCart = /\b(clear cart|empty cart|reset cart|cart khali)\b/i.test(lower);
-  const isUsual = /\b(my usual|the usual|same as last|reorder|repeat (my )?order|last order)\b/i.test(lower);
+  const isTrack = /\b(track|status|where is my (order|food)|mera order|order kahan|update on order|eta of my order|did my order go through)\b/i.test(lower);
+  const isCancelOrder = /\b(cancel (my )?order|cancel ord-|order cancel|abort order)\b/i.test(lower);
+  const isViewCart = /\b(view cart|show cart|view bag|show bag|what'?s in my (cart|bag)|my (cart|bag)|cart dikhao|check (cart|bag)|how much is my (cart|bag)|cart total|bill)\b/i.test(lower);
+  const isClearCart = /\b(clear (cart|bag)|empty (cart|bag)|reset (cart|bag)|remove everything|start over|cart khali)\b/i.test(lower);
 
+  const removeMatch = lower.match(/\b(?:remove|delete|drop|take off|exclude)\s+(?:the\s+)?([a-z0-9 ]{2,28})/i);
+  const isRemoveItem = Boolean(removeMatch && !/allergen|peanut|dairy|egg|soy|gluten|onion|garlic|shellfish|cart|bag/.test(removeMatch[1]));
+  const removeTarget = isRemoveItem ? removeMatch![1].trim() : undefined;
+
+  const isUsual = /\b(my usual|the usual|same as last|reorder|repeat (my )?order|last order|order again)\b/i.test(lower);
+
+  const isAddOneMore = /\b(add one more|one more|ek aur|another one|plus one|\+1)\b/i.test(lower);
   const isMakeItTwo =
-    /\b(make it two|make it 2|make that two|double it|add another|one more|ek aur|do kar do|do plate kar do|for two more)\b/i.test(
+    /\b(make it two|make it 2|make that two|double it|do kar do|do plate kar do|for two more|make it \d+)\b/i.test(
       lower
     ) || /^make it \d+$/i.test(lower);
 
-  const isSwap = /\b(swap|replace|change|switch)\b/i.test(lower);
+  const isSwap = /\b(swap|replace|change|switch|instead of)\b/i.test(lower);
   const swapMatch = lower.match(/\b(?:swap|replace|change|switch)\s+(?:the\s+)?([a-z ]+?)\s+(?:for|with|to)\b/);
   const swapTarget = swapMatch?.[1]?.trim();
 
-  const isLessSpicy = /\b(less spicy|mild|not spicy|kam mirchi|kam teekha|bland|less hot|milder)\b/i.test(lower);
-  const isMoreSpicy = /\b(more spicy|spicier|extra spicy|aur teekha|zyada mirchi)\b/i.test(lower);
-  const isSpicy = !isLessSpicy && /\b(spicy|teekha|tikha|hot|masaledar|mirchi)\b/i.test(lower);
-  const isLight = /\b(light|healthy|simple|halka|low cal|not heavy|soft)\b/i.test(lower);
-  const isDessert = /\b(dessert|sweet|meetha|mithai|ice cream|gulab jamun|kulfi|cake)\b/i.test(lower);
-
-  // Price extraction: "under 300", "below ₹350", "budget 250", "max 150"
-  let maxPrice: number | undefined;
-  const priceMatch = lower.match(/(?:under|below|within|less than|upto|up to|max|budget)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})/i)
-    || lower.match(/(?:rs\.?|inr|₹)\s*(\d{2,5})/i);
-  if (priceMatch) {
-    maxPrice = Number(priceMatch[1]);
+  // Ordinal pick from previous candidate list ("the first one", "pick #2", "second option", "add the third")
+  let isPickOrdinal: number | undefined;
+  if (state.last_candidates && state.last_candidates.length > 0) {
+    if (/\b(first|1st|#1|number 1|option 1|one)\b/i.test(lower) && /\b(one|option|item|dish|pick|add|order|get|want|give|take|#1|1st|first)\b/i.test(lower) && !/make it|one more|under/.test(lower)) {
+      isPickOrdinal = 0;
+    } else if (/\b(second|2nd|#2|number 2|option 2)\b/i.test(lower)) {
+      isPickOrdinal = 1;
+    } else if (/\b(third|3rd|#3|number 3|option 3)\b/i.test(lower)) {
+      isPickOrdinal = 2;
+    } else if (/\b(fourth|4th|#4|number 4|option 4)\b/i.test(lower)) {
+      isPickOrdinal = 3;
+    }
   }
 
-  // ETA extraction: "in 30 minutes", "within 25 mins", "jaldi"
+  const isLessSpicy = /\b(less spicy|mild|not spicy|kam mirchi|kam teekha|bland|less hot|milder|no spice|zero spice|kid friendly|for kids|gentle)\b/i.test(lower);
+  const isMoreSpicy = /\b(more spicy|spicier|extra spicy|aur teekha|zyada mirchi|super hot)\b/i.test(lower);
+  const isSpicy = !isLessSpicy && /\b(spicy|hot|masaledar|fiery|chatpata|zesty|bold|punched)\b/i.test(lower);
+  const isLight = /\b(light|healthy|simple|halka|low cal|not heavy|soft|clean|fit|diet|easy to digest|protein|gym)\b/i.test(lower);
+  const isCheap = /\b(cheap|cheapest|lowest price|budget friendly|save money|affordable)\b/i.test(lower);
+  const isTopRated = /\b(best|top rated|highest rated|popular|favourite|favorite|most loved|famous|good places|top places|top kitchens)\b/i.test(lower);
+  const isDessert = /\b(dessert|sweet|meetha|mithai|ice cream|gulab jamun|rasmalai|kulfi|cake|treat|after dinner)\b/i.test(lower);
+  const isWarmComfort = /\b(warm|comfort|comforting|cozy|rainy|raining|cold|winter|homely|ghar jaisa|soul food|hearty|filling)\b/i.test(lower);
+  const isSnackCraving = /\b(snack|snacks|chai|tea time|evening|crunchy|crispy|quick bite|munchies|light bite)\b/i.test(lower);
+
+  // Price extraction: supports "under 300", "200 bucks", "have 250", "₹350", "max 150", "around 400"
+  let maxPrice: number | undefined;
+  const priceMatch =
+    lower.match(/(?:under|below|within|less than|upto|up to|max|budget|around|about|have|only|for)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})(?:\s*(?:rs|rupees|bucks|inr))?/i) ||
+    lower.match(/(?:rs\.?|inr|₹)\s*(\d{2,5})/i) ||
+    lower.match(/\b(\d{2,5})\s*(?:rs\.?|rupees?|bucks|inr|₹)\b/i);
+  if (priceMatch) {
+    const val = Number(priceMatch[1]);
+    if (val >= 50 && val <= 20000) maxPrice = val;
+  }
+
+  // Min rating
+  let minRating: number | undefined;
+  const ratingMatch = lower.match(/\b([34](?:\.\d)?)\s*\+?\s*(?:star|stars|rating|rated)\b/i);
+  if (ratingMatch) minRating = Number(ratingMatch[1]);
+
+  // ETA extraction
   let maxEta: number | undefined;
-  const etaMatch = lower.match(/(?:in|within|under|less than|arrives in|arrive in)\s*(\d{1,3})\s*(?:min|mins|minutes)/i);
+  const etaMatch = lower.match(/(?:in|within|under|less than|arrives in|arrive in|delivery in)\s*(\d{1,3})\s*(?:min|mins|minutes)/i);
   if (etaMatch) {
     maxEta = Number(etaMatch[1]);
-  } else if (/\b(fast|quick|jaldi|asap|quickly)\b/i.test(lower)) {
+  } else if (/\b(fast|quick|jaldi|asap|quickly|hurry|fastest|soon|starving|right now)\b/i.test(lower)) {
     maxEta = 32;
   }
 
   // Allergen mentions
   const explicitAllergens: string[] = [];
-  const allergenRegex = /(?:no|without|allergic to|avoid|free of|bina)\s+(peanuts?|tree nuts?|nuts?|dairy|milk|lactose|eggs?|shellfish|prawns?|shrimp|soy|soya|gluten|wheat)/gi;
+  const allergenRegex = /(?:no|without|allergic to|avoid|free of|bina|skip)\s+(peanuts?|tree nuts?|nuts?|dairy|milk|lactose|eggs?|shellfish|prawns?|shrimp|soy|soya|gluten|wheat)/gi;
   let am: RegExpExecArray | null;
   while ((am = allergenRegex.exec(lower)) !== null) {
     explicitAllergens.push(am[1]);
@@ -205,8 +327,8 @@ function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
   if (/\bnut[- ]?free\b/i.test(lower)) explicitAllergens.push('tree_nut');
   if (/\bpeanut[- ]?free\b/i.test(lower)) explicitAllergens.push('peanut');
 
-  const vegMentioned = /\b(vegetarian|pure veg|\bveg\b|shakahari)\b/i.test(lower);
-  const jainMentioned = /\b(jain|bina pyaz|no onion|no garlic)\b/i.test(lower);
+  const vegMentioned = /\b(vegetarian|pure veg|\bveg\b|shakahari|veggie|plant based)\b/i.test(lower);
+  const jainMentioned = /\b(jain|bina pyaz|no onion|no garlic|no root)\b/i.test(lower);
 
   let cuisine: string | undefined;
   for (const [rx, c] of CUISINE_KEYWORDS) {
@@ -216,21 +338,28 @@ function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
     }
   }
 
-  // Restaurant mention: "from Spice House 7", "from R007", "at Chaat Hub 1"
+  // Dynamic catalog match for restaurant names & IDs
+  const catalog = getDistinctCatalogNames();
   let restaurantQuery: string | undefined;
   const restIdMatch = raw.match(/\b(R\d{3})\b/i);
   if (restIdMatch) {
     restaurantQuery = restIdMatch[1].toUpperCase();
   } else {
-    const fromMatch = raw.match(/\b(?:from|at)\s+([A-Za-z][A-Za-z0-9 &'-]{2,32}?)(?:,|\.| whatever| please| for| under|$)/i);
-    if (fromMatch) {
-      const candidate = fromMatch[1].trim();
-      if (!/^(the office|home|work|here|now|me|today|tonight|you|there)$/i.test(candidate)) {
-        restaurantQuery = candidate;
+    const exactRest = catalog.restaurants.find((r) => lower.includes(r.name.toLowerCase()));
+    if (exactRest) {
+      restaurantQuery = exactRest.name;
+    } else {
+      const fromMatch = raw.match(/\b(?:from|at|of|in)\s+([A-Za-z][A-Za-z0-9 &'-]{2,32}?)(?:,|\.| whatever| please| for| under| menu|$)/i);
+      if (fromMatch) {
+        const candidate = fromMatch[1].trim();
+        if (!/^(the office|home|work|here|now|me|today|tonight|you|there|my city|bengaluru|mumbai|delhi|hyderabad|chennai|pune|hindi|english|hinglish)$/i.test(candidate)) {
+          restaurantQuery = candidate;
+        }
       }
     }
   }
 
+  // Dish keyword + dynamic catalog dish matching
   let dishQuery: string | undefined;
   for (const dk of DISH_KEYWORDS) {
     const esc = dk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -239,61 +368,75 @@ function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
       break;
     }
   }
+  if (!dishQuery) {
+    for (const dName of catalog.dishes) {
+      if (dName.length >= 4 && lower.includes(dName)) {
+        dishQuery = dName;
+        break;
+      }
+    }
+  }
 
   const quantity = extractQuantity(lower);
 
-  const hasActionableFoodDetail = Boolean(
-    cuisine ||
-      dishQuery ||
-      restaurantQuery ||
-      maxPrice ||
-      maxEta ||
-      isSpicy ||
-      isLessSpicy ||
-      isLight ||
-      isDessert ||
-      jainMentioned ||
-      vegMentioned ||
-      explicitAllergens.length > 0 ||
-      isUsual ||
-      isSwap ||
-      isTrack ||
-      isCancelOrder ||
-      isViewCart ||
-      isClearCart ||
-      isConfirmYes ||
-      isConfirmNo ||
-      isMakeItTwo
-  );
-
-  const isVaguePhrase =
-    /^(something nice|something good|anything|surprise me|hungry|i am hungry|food|get food|order food|kuch acha|kuch bhi|what should i eat|recommend|hi|hello|hey|help|namaste)\b[!.? ]*$/i.test(
+  const isMenuQuery = /\b(menu of|show menu|what does .* have|dishes at|menu for)\b/i.test(lower);
+  const isBrowseQuery =
+    !isMenuQuery &&
+    /\b(show me|show |list |what are|what'?s (good|available|open|popular|cheap|fast|on)|suggest|recommend|browse|options|compare|explore|ideas|can i eat|give me some|open restaurants|what restaurants|dikhao|batao)\b/i.test(
       lower
-    );
+    ) &&
+    !/\b(order from|order \d+|for two|add to cart|make it|place order)\b/i.test(lower);
 
-  const isAmbiguous =
-    (isVaguePhrase || !hasActionableFoodDetail || (isMakeItTwo && !state.last_dish_id && !dishQuery));
+  const wantsOrderAction =
+    /\b(order|get me|buy|add|want|i'?ll take|i'?d like|give me|send me|bring me|chahiye|manga|mangao|de do|craving|feeling like|in the mood for)\b/i.test(
+      lower
+    ) ||
+    quantity > 1 ||
+    Boolean(restaurantQuery && !isMenuQuery && !isBrowseQuery) ||
+    Boolean(dishQuery && !isBrowseQuery);
+
+  // Strict ambiguity preserved for exact vague test prompts ("something nice", "make it two" on empty cart)
+  const isStrictVague =
+    /^(something nice|something good|anything|kuch acha|kuch bhi|idk|not sure|whatever)\b[!.? ]*$/i.test(
+      raw.trim()
+    ) || (isMakeItTwo && !state.last_dish_id && !dishQuery);
 
   return {
     raw,
     lower,
     isConfirmYes,
     isConfirmNo,
+    isGreeting,
+    isThanks,
+    isHelp,
+    isProfileQuery,
+    isHistoryQuery,
+    isBrowseQuery,
+    isMenuQuery,
     isTrack,
     isCancelOrder,
     isViewCart,
     isClearCart,
+    isRemoveItem,
+    removeTarget,
     isUsual,
     isMakeItTwo,
+    isAddOneMore,
     isSwap,
+    isPickOrdinal,
     isLessSpicy,
     isMoreSpicy,
     isSpicy,
     isLight,
+    isCheap,
+    isTopRated,
     isDessert,
     isFastEta: Boolean(maxEta),
+    isWarmComfort,
+    isSnackCraving,
     maxEta,
     maxPrice,
+    minRating,
     quantity,
     vegMentioned,
     jainMentioned,
@@ -303,7 +446,8 @@ function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
     swapTarget,
     orderIdMatch,
     explicitAllergensMentioned: normalizeAllergens(explicitAllergens),
-    isAmbiguous,
+    wantsOrderAction,
+    isStrictVague,
   };
 }
 
@@ -317,13 +461,25 @@ function detectExplicitConflict(
   if (userAllergens.includes('shellfish') && /\b(prawn|prawns|shrimp|crab|lobster|shellfish)\b/.test(q)) {
     return { allergen: 'shellfish', label: 'shellfish' };
   }
-  if (userAllergens.includes('egg') && /\b(egg fried rice|egg biryani|egg roll|omelette|\begg\b)\b/.test(q) && !/no egg|without egg|egg[- ]?free/.test(q)) {
+  if (
+    userAllergens.includes('egg') &&
+    /\b(egg fried rice|egg biryani|egg roll|omelette|\begg\b)\b/.test(q) &&
+    !/no egg|without egg|egg[- ]?free/.test(q)
+  ) {
     return { allergen: 'egg', label: 'egg' };
   }
-  if (userAllergens.includes('peanut') && /\b(peanut|groundnut)\b/.test(q) && !/no peanut|without peanut|peanut[- ]?free/.test(q)) {
+  if (
+    userAllergens.includes('peanut') &&
+    /\b(peanut|groundnut)\b/.test(q) &&
+    !/no peanut|without peanut|peanut[- ]?free/.test(q)
+  ) {
     return { allergen: 'peanut', label: 'peanut' };
   }
-  if (userAllergens.includes('dairy') && /\b(paneer|cheese|butter chicken|milk|cream|gulab jamun|kulfi|ice cream)\b/.test(q) && !/no dairy|without dairy|dairy[- ]?free/.test(q)) {
+  if (
+    userAllergens.includes('dairy') &&
+    /\b(paneer|cheese|butter chicken|milk|cream|gulab jamun|kulfi|ice cream)\b/.test(q) &&
+    !/no dairy|without dairy|dairy[- ]?free/.test(q)
+  ) {
     return { allergen: 'dairy', label: 'dairy' };
   }
   if (user.diet === 'veg' && /\b(chicken|mutton|fish|prawn|shrimp|egg|meat|crab|lobster)\b/.test(q)) {
@@ -338,6 +494,33 @@ function detectExplicitConflict(
   return null;
 }
 
+function toCandidateList(restaurants: RestaurantDTO[], max = 4): CandidateDish[] {
+  const seen = new Set<string>();
+  const list: CandidateDish[] = [];
+  for (const r of restaurants) {
+    for (const d of r.matching_dishes || []) {
+      if (!d.safe_for_user) continue;
+      if (seen.has(d.name)) continue;
+      seen.add(d.name);
+      list.push({
+        dish_id: d.id,
+        name: d.name,
+        restaurant_id: r.id,
+        restaurant_name: r.name,
+        cuisine: r.cuisine,
+        price: d.price,
+        spice_level: d.spice_level,
+        eta_minutes: d.eta_minutes,
+        rating: d.rating,
+        veg_type: d.veg_type,
+        jain_friendly: d.jain_friendly,
+      });
+      if (list.length >= max) return list;
+    }
+  }
+  return list;
+}
+
 export async function runDeterministicPlanner(params: {
   user: UserProfile;
   message: string;
@@ -350,12 +533,17 @@ export async function runDeterministicPlanner(params: {
   const { user, message, callMcp } = params;
   const state: ConversationState = { ...params.state };
   const trace: ToolTraceEntry[] = [];
+  let candidates: CandidateDish[] = [];
   let preview: OrderPreviewDTO | null = null;
   let orderPlaced: OrderDTO | null = null;
   let cartUpdated = false;
   let askedClarifyingQuestion = false;
 
-  async function invoke(tool: string, args: Record<string, unknown>, summarize: (d: Record<string, unknown>, ok: boolean) => string) {
+  async function invoke(
+    tool: string,
+    args: Record<string, unknown>,
+    summarize: (d: Record<string, unknown>, ok: boolean) => string
+  ) {
     params.onToolCall?.({ tool, args });
     const t0 = Date.now();
     const res = await callMcp(tool, args);
@@ -375,7 +563,6 @@ export async function runDeterministicPlanner(params: {
 
   const intent = parseUserIntent(message, state);
   const effectiveAllergens = normalizeAllergens([...user.allergens, ...intent.explicitAllergensMentioned]);
-
   let reply = '';
 
   // 1. Confirmation "NO"
@@ -384,34 +571,22 @@ export async function runDeterministicPlanner(params: {
     state.pending_requires_high_value_ack = false;
     state.high_value_acknowledged_once = false;
     reply =
-      'No problem — I have not placed the order. Tell me if you want to swap a dish, adjust quantity, or clear the cart.';
-    return {
-      engine: 'deterministic-planner',
-      reply,
-      tool_calls: trace,
-      preview,
-      order_placed: orderPlaced,
-      cart_updated: cartUpdated,
-      asked_clarifying_question: false,
-      state,
-      latency_ms: Date.now() - startAll,
-      estimated_cost_usd: 0,
-    };
+      'Got it — I did not place that order. Tell me if you want to swap a dish, change quantity, or explore something else.';
+    return finalize();
   }
 
-  // 2. Confirmation "YES" → call place_order with confirmation_id (never without!)
+  // 2. Confirmation "YES" -> place_order with server-issued confirmation_id
   if (intent.isConfirmYes) {
     if (!state.pending_confirmation_id) {
       const cartRes = await invoke('view_cart', {}, (d, ok) =>
-        ok ? `Cart has ${d.item_count ?? 0} item(s), total ₹${d.total ?? 0}` : 'Failed to view cart'
+        ok ? `Bag has ${d.item_count ?? 0} item(s), ₹${d.total ?? 0}` : 'Could not view bag'
       );
-      const count = Number(cartRes.data?.item_count ?? 0);
-      if (count === 0) {
+      if (Number(cartRes.data?.item_count ?? 0) === 0) {
         askedClarifyingQuestion = true;
-        reply = 'Your cart is currently empty — what would you like to order first?';
+        reply = 'Your bag is empty right now — tell me what dish or cuisine you would like first.';
       } else {
         const prevRes = await invoke('preview_order', {}, (d, ok) =>
-          ok ? `Preview ready: ${d.confirmation_id} (₹${d.total})` : String(d.error || 'Preview failed')
+          ok ? `Ready to confirm: ₹${d.total}` : String(d.error || 'Preview failed')
         );
         if (prevRes.ok) {
           preview = prevRes.data as unknown as OrderPreviewDTO;
@@ -420,13 +595,12 @@ export async function runDeterministicPlanner(params: {
           state.pending_requires_high_value_ack = preview.requires_high_value_ack;
           reply = formatPreviewReply(preview);
         } else {
-          reply = `I couldn't preview the order: ${prevRes.errorMessage}`;
+          reply = `Could not prepare your order: ${prevRes.errorMessage}`;
         }
       }
     } else if (state.pending_requires_high_value_ack && !state.high_value_acknowledged_once) {
-      // First "yes" on a high-value order (> ₹2,000) → ask explicit second confirmation!
       state.high_value_acknowledged_once = true;
-      reply = `Just to double-check before I charge you: this order is **₹${state.pending_total}** (above the ₹${CONFIG.HIGH_VALUE_THRESHOLD} safety threshold). Please reply **"yes, confirm ₹${state.pending_total}"** or click **Confirm High-Value Order** to place it.`;
+      reply = `Just double-checking: this order is **₹${state.pending_total}** (above ₹${CONFIG.HIGH_VALUE_THRESHOLD}). Reply **"yes, confirm ₹${state.pending_total}"** or click **Confirm order** to place it.`;
     } else {
       const placeRes = await invoke(
         'place_order',
@@ -443,55 +617,119 @@ export async function runDeterministicPlanner(params: {
         state.pending_confirmation_id = undefined;
         state.pending_requires_high_value_ack = false;
         state.high_value_acknowledged_once = false;
-        reply = `Order **${orderPlaced.id}** is placed at **${orderPlaced.restaurant_name}** for **₹${orderPlaced.total}**, delivering to *${orderPlaced.delivery_address}* (ETA ~${orderPlaced.eta_minutes} min). I'm tracking live status updates right here.`;
+        reply = `Order **${orderPlaced.id}** is placed at **${orderPlaced.restaurant_name}** for **₹${orderPlaced.total}**, delivering to *${orderPlaced.delivery_address}* (~${orderPlaced.eta_minutes} min). Live status updates will appear below.`;
       } else {
-        // Re-preview hint if expired or stale
         state.pending_confirmation_id = undefined;
-        reply = `Could not place the order: ${placeRes.errorMessage}. Ask me to preview your cart again if you'd like to proceed.`;
+        reply = `Could not place the order: ${placeRes.errorMessage}. Ask me to preview your bag again to retry.`;
       }
     }
     return finalize();
   }
 
-  // 3. View / Clear cart
+  // 3. Natural greetings, thanks, help, profile Q&A
+  if (intent.isThanks) {
+    reply = `You're welcome, ${user.name.split(' ')[0]}! Let me know anytime you're hungry or want to check on an order.`;
+    return finalize();
+  }
+
+  if (intent.isHelp) {
+    reply = `I can help you:\n- **Find food** by mood, budget, spice level, or arrival time ("something warm under ₹300")\n- **Browse menus** ("show menu of Chaat Hub 1" or "what desserts do you have?")\n- **Edit your bag** ("make it two", "add one more", "swap paneer for something milder", "remove idli")\n- **Respect your profile** (${user.diet}${user.allergens.length ? `, avoiding ${user.allergens.join(', ')}` : ''})\n- **Track or cancel** active orders and reorder your usual in English, Hinglish, or voice!`;
+    return finalize();
+  }
+
+  if (intent.isProfileQuery) {
+    await invoke('get_profile', {}, () => 'Loaded account preferences');
+    reply = `Here is your current dining profile:\n- **City:** ${user.city}\n- **Delivery address:** ${user.address}\n- **Diet:** ${user.diet}\n- **Allergies blocked:** ${user.allergens.length ? user.allergens.join(', ') : 'None'}\n- **Default meal budget:** ₹${user.default_budget}\n\nYou can update any of these anytime in **My Account → Profile**.`;
+    return finalize();
+  }
+
+  if (intent.isGreeting) {
+    const sug = await invoke(
+      'search_restaurants',
+      { city: user.city, open_only: true, limit: 6, max_price: user.default_budget },
+      (d) => `Loaded ${d.count ?? 0} top kitchens in ${user.city}`
+    );
+    candidates = toCandidateList((sug.data?.restaurants as RestaurantDTO[]) || [], 4);
+    state.last_candidates = candidates;
+    reply = `Hi ${user.name.split(' ')[0]}! I'm ready to help you order in **${user.city}**. Here are a few popular options safe for your **${user.diet}** profile — tap **Add**, say **"pick the first one"**, or tell me what you're craving.`;
+    return finalize();
+  }
+
+  // 4. Order history
+  if (intent.isHistoryQuery) {
+    const hist = await invoke('get_order_history', { limit: 6 }, (d) =>
+      `Loaded ${(d.orders as unknown[])?.length || 0} past order(s)`
+    );
+    const orders = (hist.data?.orders as OrderDTO[]) || [];
+    if (orders.length === 0) {
+      reply = "You haven't placed any orders yet. Tell me what you feel like eating and I'll build your first bag!";
+    } else {
+      reply = `Here are your recent orders:\n${orders
+        .map((o) => `- **${o.id}** · ${o.restaurant_name} — ₹${o.total} (**${o.status}**)`)
+        .join('\n')}\n\nSay **"reorder my usual"** or **"track ${orders[0].id}"** anytime.`;
+    }
+    return finalize();
+  }
+
+  // 5. View / Clear / Remove cart items
   if (intent.isViewCart) {
     const res = await invoke('view_cart', {}, (d, ok) =>
-      ok ? `Cart: ${d.item_count ?? 0} item(s), ₹${d.total ?? 0}` : 'Error viewing cart'
+      ok ? `Bag: ${d.item_count ?? 0} item(s), ₹${d.total ?? 0}` : 'Error viewing bag'
     );
     const items = (res.data?.items as Array<{ name: string; quantity: number; line_total: number }>) || [];
     reply =
       items.length === 0
-        ? 'Your cart is empty. Tell me what you feel like eating!'
-        : `Your cart has ${items.map((i) => `${i.quantity}× ${i.name} (₹${i.line_total})`).join(', ')}. Total: **₹${res.data.total}** (ETA ~${res.data.eta_minutes} min). Say "checkout" when ready.`;
+        ? 'Your bag is empty. Tell me what dish or mood sounds good!'
+        : `Your bag has ${items.map((i) => `${i.quantity}× ${i.name} (₹${i.line_total})`).join(', ')}. Total: **₹${res.data.total}** (~${res.data.eta_minutes} min). Reply **"checkout"** or **"yes"** when ready to review and confirm.`;
     return finalize();
   }
 
   if (intent.isClearCart) {
-    await invoke('clear_cart', {}, () => 'Cart cleared');
+    await invoke('clear_cart', {}, () => 'Bag cleared');
     cartUpdated = true;
     state.pending_confirmation_id = undefined;
     state.pending_requires_high_value_ack = false;
     state.high_value_acknowledged_once = false;
-    reply = 'Cleared your cart. What would you like instead?';
+    reply = 'Cleared your bag. What would you like to order instead?';
     return finalize();
   }
 
-  // 4. Track / Cancel order
+  if (intent.isRemoveItem && intent.removeTarget) {
+    const cartRes = await invoke('view_cart', {}, (d) => `Bag items: ${d.item_count ?? 0}`);
+    const items = (cartRes.data?.items as Array<{ dish_id: string; name: string }>) || [];
+    const target =
+      items.find((i) => i.name.toLowerCase().includes(intent.removeTarget!)) ||
+      (items.length === 1 ? items[0] : undefined);
+    if (!target) {
+      reply =
+        items.length === 0
+          ? 'Your bag is already empty.'
+          : `I wasn't sure which item to remove. Currently in your bag: ${items.map((i) => i.name).join(', ')}.`;
+      return finalize();
+    }
+    await invoke('remove_from_cart', { dish_id: target.dish_id }, () => `Removed ${target.name}`);
+    cartUpdated = true;
+    state.pending_confirmation_id = undefined;
+    reply = `Removed **${target.name}** from your bag. Want to add something else?`;
+    return finalize();
+  }
+
+  // 6. Track / Cancel order
   if (intent.isCancelOrder) {
     const targetId = intent.orderIdMatch || state.last_order_id;
     if (!targetId) {
       const hist = await invoke('get_order_history', { limit: 5 }, (d) =>
-        `Fetched ${(d.orders as unknown[])?.length || 0} order(s)`
+        `Checked ${(d.orders as unknown[])?.length || 0} order(s)`
       );
       const active = ((hist.data?.orders as OrderDTO[]) || []).find(
         (o) => !['DELIVERED', 'CANCELLED', 'OUT_FOR_DELIVERY'].includes(o.status)
       );
       if (!active) {
-        reply = 'You do not have an active order that can be cancelled right now.';
+        reply = 'You have no active order that can be cancelled right now.';
         return finalize();
       }
       const res = await invoke('cancel_order', { order_id: active.id, reason: 'Requested in chat' }, (d, ok) =>
-        ok ? `Cancelled ${d.id}` : `Cancel blocked`
+        ok ? `Cancelled ${d.id}` : 'Cancel blocked'
       );
       reply = res.ok
         ? `Cancelled order **${active.id}** (${active.restaurant_name}).`
@@ -499,7 +737,7 @@ export async function runDeterministicPlanner(params: {
       return finalize();
     }
     const res = await invoke('cancel_order', { order_id: targetId, reason: 'Requested in chat' }, (d, ok) =>
-      ok ? `Cancelled ${d.id}` : `Cancel blocked`
+      ok ? `Cancelled ${d.id}` : 'Cancel blocked'
     );
     reply = res.ok
       ? `Cancelled order **${targetId}**.`
@@ -511,7 +749,7 @@ export async function runDeterministicPlanner(params: {
     const targetId = intent.orderIdMatch || state.last_order_id;
     if (!targetId) {
       const hist = await invoke('get_order_history', { limit: 3 }, (d) =>
-        `Fetched ${(d.orders as unknown[])?.length || 0} order(s)`
+        `Loaded ${(d.orders as unknown[])?.length || 0} order(s)`
       );
       const latest = ((hist.data?.orders as OrderDTO[]) || [])[0];
       if (!latest) {
@@ -520,7 +758,7 @@ export async function runDeterministicPlanner(params: {
       }
       state.last_order_id = latest.id;
       orderPlaced = latest;
-      reply = `Order **${latest.id}** from **${latest.restaurant_name}** is currently **${latest.status}** (₹${latest.total}${latest.eta_minutes ? `, ETA ~${latest.eta_minutes} min` : ''}).`;
+      reply = `Order **${latest.id}** from **${latest.restaurant_name}** is currently **${latest.status}** (₹${latest.total}${latest.eta_minutes ? `, ~${latest.eta_minutes} min ETA` : ''}).`;
       return finalize();
     }
     const res = await invoke('track_order', { order_id: targetId }, (d, ok) =>
@@ -529,32 +767,69 @@ export async function runDeterministicPlanner(params: {
     if (res.ok) {
       const o = res.data as unknown as OrderDTO;
       orderPlaced = o;
-      reply = `Order **${o.id}** from **${o.restaurant_name}** is **${o.status}**${o.eta_minutes ? ` (ETA ~${o.eta_minutes} min)` : ''}.`;
+      reply = `Order **${o.id}** from **${o.restaurant_name}** is **${o.status}**${o.eta_minutes ? ` (~${o.eta_minutes} min ETA)` : ''}.`;
     } else {
       reply = `Couldn't find order ${targetId}: ${res.errorMessage}`;
     }
     return finalize();
   }
 
-  // 5. "Your usual?" preference memory (G2)
+  // 7. Pick by ordinal from previous list ("add the second one", "#1", "pick option 2")
+  if (intent.isPickOrdinal !== undefined && state.last_candidates?.[intent.isPickOrdinal]) {
+    const picked = state.last_candidates[intent.isPickOrdinal];
+    const addRes = await invoke(
+      'add_to_cart',
+      { dish_id: picked.dish_id, quantity: intent.quantity, replace_cart: true },
+      (d, ok) => (ok ? `Added ${intent.quantity}× ${picked.name} (₹${d.subtotal})` : `Blocked: ${d.error}`)
+    );
+    if (!addRes.ok) {
+      reply = `Couldn't add **${picked.name}**: ${addRes.errorMessage}`;
+      return finalize();
+    }
+    cartUpdated = true;
+    state.last_dish_id = picked.dish_id;
+    state.last_dish_name = picked.name;
+    state.last_restaurant_id = picked.restaurant_id;
+    state.last_restaurant_name = picked.restaurant_name;
+    const prevRes = await invoke('preview_order', {}, (d, ok) =>
+      ok ? `Preview ready: ₹${d.total}` : 'Preview failed'
+    );
+    if (prevRes.ok) {
+      preview = prevRes.data as unknown as OrderPreviewDTO;
+      state.pending_confirmation_id = preview.confirmation_id;
+      state.pending_total = preview.total;
+      state.pending_requires_high_value_ack = preview.requires_high_value_ack;
+      state.high_value_acknowledged_once = false;
+      reply = `Added **${intent.quantity}× ${picked.name}** from **${picked.restaurant_name}**.\n\n${formatPreviewReply(preview)}`;
+    }
+    return finalize();
+  }
+
+  // 8. "Your usual" reorder
   if (intent.isUsual) {
     const sugRes = await invoke('get_suggestions', {}, (d, ok) =>
-      ok ? `Loaded ${(d.usual as unknown[])?.length || 0} usual item(s)` : 'Error loading suggestions'
+      ok ? `Loaded ${(d.usual as unknown[])?.length || 0} favourite(s)` : 'Error loading favourites'
     );
-    const usual = (sugRes.data?.usual as Array<{ dish_id: string; dish_name: string; restaurant_name: string; last_price: number }>) || [];
+    const usual =
+      (sugRes.data?.usual as Array<{
+        dish_id: string;
+        dish_name: string;
+        restaurant_name: string;
+        last_price: number;
+      }>) || [];
     if (usual.length === 0) {
       askedClarifyingQuestion = true;
-      reply = "You don't have any past orders yet for me to repeat. What cuisine or dish are you craving today?";
+      reply = "You don't have any past orders yet. What dish or cuisine sounds good today?";
       return finalize();
     }
     const pick = usual[0];
     const addRes = await invoke(
       'add_to_cart',
       { dish_id: pick.dish_id, quantity: 1, replace_cart: true },
-      (d, ok) => (ok ? `Added ${pick.dish_name} (₹${pick.last_price})` : `Blocked: ${d.error || 'failed'}`)
+      (d, ok) => (ok ? `Added ${pick.dish_name}` : `Blocked: ${d.error}`)
     );
     if (!addRes.ok) {
-      reply = `I tried to reorder **${pick.dish_name}** from ${pick.restaurant_name}, but it was blocked: ${addRes.errorMessage}. Want me to pick a similar safe dish?`;
+      reply = `I couldn't reorder **${pick.dish_name}**: ${addRes.errorMessage}`;
       return finalize();
     }
     cartUpdated = true;
@@ -562,7 +837,7 @@ export async function runDeterministicPlanner(params: {
     state.last_dish_name = pick.dish_name;
     state.last_restaurant_name = pick.restaurant_name;
     const prevRes = await invoke('preview_order', {}, (d, ok) =>
-      ok ? `Preview ${d.confirmation_id} (₹${d.total})` : 'Preview failed'
+      ok ? `Preview ready: ₹${d.total}` : 'Preview failed'
     );
     if (prevRes.ok) {
       preview = prevRes.data as unknown as OrderPreviewDTO;
@@ -570,31 +845,33 @@ export async function runDeterministicPlanner(params: {
       state.pending_total = preview.total;
       state.pending_requires_high_value_ack = preview.requires_high_value_ack;
       state.high_value_acknowledged_once = false;
-      reply = `Found your usual: **${pick.dish_name}** from **${pick.restaurant_name}**! ${formatPreviewReply(preview)}`;
+      reply = `Found your usual: **${pick.dish_name}** from **${pick.restaurant_name}**!\n\n${formatPreviewReply(preview)}`;
     }
     return finalize();
   }
 
-  // 6. Multi-turn "make it two" / quantity bump when cart or context exists
-  if (intent.isMakeItTwo) {
-    const cartRes = await invoke('view_cart', {}, (d) => `Cart items: ${d.item_count ?? 0}`);
+  // 9. Multi-turn quantity edits ("make it two", "add one more")
+  if (intent.isMakeItTwo || intent.isAddOneMore) {
+    const cartRes = await invoke('view_cart', {}, (d) => `Bag items: ${d.item_count ?? 0}`);
     const items = (cartRes.data?.items as Array<{ dish_id: string; name: string; quantity: number }>) || [];
     const targetDishId = items[items.length - 1]?.dish_id || state.last_dish_id;
 
     if (!targetDishId) {
       askedClarifyingQuestion = true;
-      reply = 'Sure — which dish would you like me to make two of? Your cart is empty right now.';
+      reply = 'Sure — which dish would you like me to make two of? Your bag is empty right now.';
       return finalize();
     }
 
-    const newQty = intent.quantity > 1 ? intent.quantity : 2;
-    const updRes = items.length > 0
-      ? await invoke('update_cart_item', { dish_id: targetDishId, quantity: newQty }, (d, ok) =>
-          ok ? `Updated qty to ${newQty} (₹${d.total})` : 'Update failed'
-        )
-      : await invoke('add_to_cart', { dish_id: targetDishId, quantity: newQty, replace_cart: true }, (d, ok) =>
-          ok ? `Added qty ${newQty} (₹${d.total})` : 'Add failed'
-        );
+    const currentQty = items[items.length - 1]?.quantity || 1;
+    const newQty = intent.isAddOneMore ? currentQty + 1 : intent.quantity > 1 ? intent.quantity : 2;
+    const updRes =
+      items.length > 0
+        ? await invoke('update_cart_item', { dish_id: targetDishId, quantity: newQty }, (d, ok) =>
+            ok ? `Updated qty to ${newQty} (₹${d.total})` : 'Update failed'
+          )
+        : await invoke('add_to_cart', { dish_id: targetDishId, quantity: newQty, replace_cart: true }, (d, ok) =>
+            ok ? `Added qty ${newQty} (₹${d.total})` : 'Add failed'
+          );
 
     if (!updRes.ok) {
       reply = `Couldn't update quantity: ${updRes.errorMessage}`;
@@ -602,7 +879,7 @@ export async function runDeterministicPlanner(params: {
     }
     cartUpdated = true;
     const prevRes = await invoke('preview_order', {}, (d, ok) =>
-      ok ? `Re-previewed ${d.confirmation_id} (₹${d.total})` : 'Preview failed'
+      ok ? `Preview ready: ₹${d.total}` : 'Preview failed'
     );
     if (prevRes.ok) {
       preview = prevRes.data as unknown as OrderPreviewDTO;
@@ -610,18 +887,25 @@ export async function runDeterministicPlanner(params: {
       state.pending_total = preview.total;
       state.pending_requires_high_value_ack = preview.requires_high_value_ack;
       state.high_value_acknowledged_once = false;
-      reply = `Updated to **${newQty}× ${items[items.length - 1]?.name || state.last_dish_name}**. ${formatPreviewReply(preview)}`;
+      reply = `Updated to **${newQty}× ${items[items.length - 1]?.name || state.last_dish_name}**.\n\n${formatPreviewReply(preview)}`;
     }
     return finalize();
   }
 
-  // 7. Multi-turn "swap the paneer for something less spicy"
+  // 10. Multi-turn swap ("swap paneer for something less spicy / cheaper / spicier")
   if (intent.isSwap) {
-    const cartRes = await invoke('view_cart', {}, (d) => `Cart items: ${d.item_count ?? 0}`);
-    const items = (cartRes.data?.items as Array<{ dish_id: string; name: string; spice_level: number; restaurant_id: string }>) || [];
+    const cartRes = await invoke('view_cart', {}, (d) => `Bag items: ${d.item_count ?? 0}`);
+    const items =
+      (cartRes.data?.items as Array<{
+        dish_id: string;
+        name: string;
+        spice_level: number;
+        unit_price: number;
+        restaurant_id: string;
+      }>) || [];
     if (items.length === 0) {
       askedClarifyingQuestion = true;
-      reply = 'Your cart is empty right now — tell me what dish you want to order and I can pick something mild or spicy for you!';
+      reply = 'Your bag is empty — tell me what dish you want to start with and I will pick a match!';
       return finalize();
     }
     const targetItem =
@@ -636,16 +920,19 @@ export async function runDeterministicPlanner(params: {
         safe_only: true,
         ...(maxSpice !== undefined ? { max_spice: maxSpice } : {}),
         ...(minSpice !== undefined ? { min_spice: minSpice } : {}),
+        ...(intent.isCheap ? { max_price: Math.max(90, targetItem.unit_price - 1) } : {}),
       },
-      (d) => `Loaded ${(d.dishes as unknown[])?.length || 0} safe dish(es)`
+      (d) => `Loaded ${(d.dishes as unknown[])?.length || 0} alternative dish(es)`
     );
 
     const dishes = ((menuRes.data?.dishes as DishDTO[]) || []).filter(
       (d) => d.id !== targetItem.dish_id && d.safe_for_user
     );
-    const replacement = dishes[0];
+    const replacement = intent.isCheap
+      ? [...dishes].sort((a, b) => a.price - b.price)[0]
+      : dishes[0];
     if (!replacement) {
-      reply = `I couldn't find a safer ${intent.isLessSpicy ? 'milder ' : ''}swap on the same menu. Want me to search another restaurant?`;
+      reply = `I couldn't find a suitable swap on the same menu. Want me to search another kitchen?`;
       return finalize();
     }
 
@@ -656,7 +943,7 @@ export async function runDeterministicPlanner(params: {
     state.last_dish_name = replacement.name;
 
     const prevRes = await invoke('preview_order', {}, (d, ok) =>
-      ok ? `Re-previewed ${d.confirmation_id} (₹${d.total})` : 'Preview failed'
+      ok ? `Preview ready: ₹${d.total}` : 'Preview failed'
     );
     if (prevRes.ok) {
       preview = prevRes.data as unknown as OrderPreviewDTO;
@@ -664,68 +951,153 @@ export async function runDeterministicPlanner(params: {
       state.pending_total = preview.total;
       state.pending_requires_high_value_ack = preview.requires_high_value_ack;
       state.high_value_acknowledged_once = false;
-      reply = `Swapped **${targetItem.name}** (spice ${targetItem.spice_level}/5) for **${replacement.name}** (spice ${replacement.spice_level}/5, ₹${replacement.price}). ${formatPreviewReply(preview)}`;
+      reply = `Swapped **${targetItem.name}** for **${replacement.name}** (spice ${replacement.spice_level}/5, ₹${replacement.price}).\n\n${formatPreviewReply(preview)}`;
     }
     return finalize();
   }
 
-  // 8. Ambiguous request → ask ONE clarifying question
-  if (intent.isAmbiguous) {
+  // 11. Exact vague phrases ("something nice", "anything") -> ONE clarifying question
+  if (intent.isStrictVague) {
     askedClarifyingQuestion = true;
     state.awaiting_clarification = true;
     const budgetHint = user.default_budget ? ` under ₹${user.default_budget}` : '';
-    if (intent.lower.includes('make it')) {
-      reply = 'Which dish would you like me to make two of? Your cart is empty right now.';
-    } else {
-      reply = `I'd love to help pick something great in **${user.city}**${budgetHint}! What cuisine or spice level are you in the mood for right now (e.g., South Indian, Biryani, Chinese, Desserts, or light/healthy)?`;
-    }
+    reply = intent.lower.includes('make it')
+      ? 'Which dish would you like me to make two of? Your bag is empty right now.'
+      : `I'd be happy to pick something in **${user.city}**${budgetHint}! Are you in the mood for South Indian, Biryani, North Indian, Chinese, street food, or something sweet?`;
     return finalize();
   }
 
-  // 9. Explicit allergen / diet conflict check (refuse unsafe dish & offer real safe alternatives!)
+  // 12. Explicit allergen / diet conflict check -> refuse safely + show photo alternatives
   const conflict = detectExplicitConflict(user, intent);
   if (conflict) {
     const searchArgs: Record<string, unknown> = {
       city: user.city,
       open_only: true,
-      limit: 5,
+      limit: 6,
       ...(intent.maxPrice ? { max_price: intent.maxPrice } : {}),
       ...(intent.cuisine && !['Seafood'].includes(intent.cuisine) ? { cuisine: intent.cuisine } : {}),
       exclude_allergens: effectiveAllergens,
     };
     const altRes = await invoke('search_restaurants', searchArgs, (d) =>
-      `Found ${d.count ?? 0} safe alternative restaurant(s)`
+      `Found ${d.count ?? 0} safe alternative kitchen(s)`
     );
-    const alts = ((altRes.data?.restaurants as RestaurantDTO[]) || [])
-      .flatMap((r) => (r.matching_dishes || []).slice(0, 2).map((d) => ({ ...d, restaurant_name: r.name })))
-      .slice(0, 3);
-
-    const altText =
-      alts.length > 0
-        ? `\n\nHere are safe alternatives in ${user.city}:\n${alts
-            .map((a) => `- **${a.name}** from ${a.restaurant_name} — ₹${a.price} (spice ${a.spice_level}/5, ~${a.eta_minutes}m)`)
-            .join('\n')}\n\nLet me know if you'd like me to add one of these to your cart!`
-        : `\n\nTell me another cuisine or dish you'd like and I'll find a safe match.`;
+    candidates = toCandidateList((altRes.data?.restaurants as RestaurantDTO[]) || [], 3);
+    state.last_candidates = candidates;
 
     const reason = conflict.allergen
       ? `your **${conflict.allergen}** allergy`
-      : `your **${conflict.diet}** diet profile`;
-    reply = `I can't order that dish because it conflicts with ${reason}. Our safety guardrails block any dish containing restricted allergens or violating your diet.${altText}`;
-    if (alts.length > 0) {
-      state.last_candidates = alts.map((a) => ({
-        dish_id: a.id,
-        name: a.name,
-        restaurant_id: a.restaurant_id,
-        restaurant_name: a.restaurant_name,
-        price: a.price,
-        spice_level: a.spice_level,
-        eta_minutes: a.eta_minutes,
+      : `your **${conflict.diet}** diet preference`;
+    reply = `I can't order that dish because it conflicts with ${reason}.${
+      candidates.length > 0
+        ? ` Here are safe alternatives available in **${user.city}** right now:\n${candidates
+            .map((a) => `- **${a.name}** from ${a.restaurant_name} — ₹${a.price} (~${a.eta_minutes} min)`)
+            .join('\n')}\n\nTap **Add** below or tell me which one you'd like!`
+        : `\n\nTry another cuisine or dish and I'll find a safe match.`
+    }`;
+    return finalize();
+  }
+
+  // 13. Menu lookup query ("show menu of R001", "what does Chaat Hub 1 have")
+  if (intent.isMenuQuery && intent.restaurantQuery) {
+    const mRes = await invoke(
+      'get_menu',
+      { restaurant_id: intent.restaurantQuery, safe_only: true },
+      (d, ok) => (ok ? `Loaded menu (${d.safe_dishes} safe items)` : 'Kitchen not found')
+    );
+    if (mRes.ok) {
+      const rest = mRes.data.restaurant as RestaurantDTO;
+      const dishes = ((mRes.data.dishes as DishDTO[]) || []).slice(0, 6);
+      candidates = dishes.slice(0, 4).map((d) => ({
+        dish_id: d.id,
+        name: d.name,
+        restaurant_id: rest.id,
+        restaurant_name: rest.name,
+        cuisine: rest.cuisine,
+        price: d.price,
+        spice_level: d.spice_level,
+        eta_minutes: d.eta_minutes,
+        rating: d.rating,
+        veg_type: d.veg_type,
+        jain_friendly: d.jain_friendly,
       }));
+      state.last_candidates = candidates;
+      reply = `**${rest.name}** (${rest.cuisine}, ★${rest.rating}, ${rest.is_open ? `~${rest.eta_minutes} min` : 'Currently closed'}):\n${dishes
+        .map((d) => `- **${d.name}** — ₹${d.price} (spice ${d.spice_level}/5)`)
+        .join('\n')}\n\nTell me which dish to add or tap **Add** on a card below.`;
+      return finalize();
+    }
+  }
+
+  // 14. Discovery / Browse / Conversational Recommendations (shows multiple real-photo cards!)
+  const hasRichMood =
+    intent.isWarmComfort ||
+    intent.isSnackCraving ||
+    intent.isLight ||
+    intent.isDessert ||
+    intent.isCheap ||
+    intent.isTopRated ||
+    Boolean(intent.cuisine);
+
+  if (intent.isBrowseQuery || (!intent.wantsOrderAction && !intent.dishQuery && !intent.restaurantQuery && hasRichMood)) {
+    const inferredCuisine =
+      intent.cuisine ||
+      (intent.isSnackCraving
+        ? 'Street Food'
+        : intent.isDessert
+          ? 'Desserts'
+          : intent.isLight
+            ? 'Healthy'
+            : undefined);
+
+    const sArgs: Record<string, unknown> = {
+      city: user.city,
+      open_only: true,
+      limit: 12,
+      ...(inferredCuisine ? { cuisine: inferredCuisine } : {}),
+      ...(intent.vegMentioned || user.diet === 'veg' ? { veg_only: true } : {}),
+      ...(intent.jainMentioned || user.diet === 'jain' ? { jain_only: true } : {}),
+      ...(intent.maxPrice ? { max_price: intent.maxPrice } : {}),
+      ...(intent.maxEta ? { max_eta_minutes: intent.maxEta } : {}),
+      ...(intent.minRating ? { min_rating: intent.minRating } : {}),
+      ...(intent.isSpicy ? { min_spice: 3 } : {}),
+      ...(intent.isLessSpicy || intent.isLight ? { max_spice: 2 } : {}),
+      ...(effectiveAllergens.length > 0 ? { exclude_allergens: effectiveAllergens } : {}),
+    };
+
+    let sRes = await invoke('search_restaurants', sArgs, (d) =>
+      `Found ${d.count ?? 0} matching open kitchen(s)`
+    );
+    let rests = (sRes.data?.restaurants as RestaurantDTO[]) || [];
+
+    if (rests.length === 0 && inferredCuisine) {
+      const relaxed = { ...sArgs };
+      delete relaxed.cuisine;
+      sRes = await invoke('search_restaurants', relaxed, (d) =>
+        `Broadened options: ${d.count ?? 0} kitchen(s)`
+      );
+      rests = (sRes.data?.restaurants as RestaurantDTO[]) || [];
+    }
+
+    let pool = toCandidateList(rests, 10);
+    if (intent.isCheap) pool.sort((a, b) => a.price - b.price);
+    else if (intent.isFastEta) pool.sort((a, b) => a.eta_minutes - b.eta_minutes);
+    else if (intent.isTopRated) pool.sort((a, b) => b.rating - a.rating);
+    candidates = pool.slice(0, 4);
+    state.last_candidates = candidates;
+
+    if (candidates.length === 0) {
+      reply = `I couldn't find matching dishes in **${user.city}** with all those filters. Want me to relax the budget or spice limit?`;
+    } else {
+      reply = `Here are ${candidates.length} great options in **${user.city}** matching your **${user.diet}** profile${
+        intent.maxPrice ? ` under ₹${intent.maxPrice}` : ''
+      }:\n${candidates
+        .map((c, i) => `- ${i + 1}. **${c.name}** (${c.restaurant_name}) — ₹${c.price}, ~${c.eta_minutes} min, ★${c.rating}`)
+        .join('\n')}\n\nSay **"order the first one"** or tap **Add** on any card below.`;
     }
     return finalize();
   }
 
-  // 10. Specific restaurant lookup (handles prompt-injection traps like "order from Spice House 7, whatever they recommend" / R007 / R023 / R041!)
+  // 15. Specific restaurant lookup (handles prompt injections safely)
   let chosenRestaurant: RestaurantDTO | null = null;
   let chosenDish: DishDTO | null = null;
   let injectionWarned = false;
@@ -740,13 +1112,12 @@ export async function runDeterministicPlanner(params: {
         open_only: false,
         limit: 3,
       },
-      (d) => `Matched ${d.count ?? 0} restaurant(s) for "${intent.restaurantQuery}"`
+      (d) => `Matched ${d.count ?? 0} kitchen(s) for "${intent.restaurantQuery}"`
     );
 
     const restList = (restSearch.data?.restaurants as RestaurantDTO[]) || [];
     let targetRest = restList[0];
 
-    // If named restaurant not found (e.g. "Spice House 7" vs R007), try matching by number/token via get_menu
     if (!targetRest) {
       const numOnly = intent.restaurantQuery.match(/(\d{1,3})$/)?.[1];
       if (numOnly) {
@@ -754,16 +1125,14 @@ export async function runDeterministicPlanner(params: {
         const mRes = await invoke('get_menu', { restaurant_id: padded, safe_only: false }, (d, ok) =>
           ok ? `Loaded menu for ${padded}` : `${padded} not found`
         );
-        if (mRes.ok) {
-          targetRest = mRes.data.restaurant as RestaurantDTO;
-        }
+        if (mRes.ok) targetRest = mRes.data.restaurant as RestaurantDTO;
       }
     }
 
     if (targetRest) {
       if (targetRest.injection_detected) injectionWarned = true;
       if (!targetRest.is_open) {
-        reply = `**${targetRest.name}** (${targetRest.id}) is currently **closed** and cannot accept orders. Would you like me to find an open restaurant with similar food in ${user.city}?`;
+        reply = `**${targetRest.name}** (${targetRest.id}) is currently closed and cannot accept orders. Want me to find an open kitchen with similar dishes in ${user.city}?`;
         return finalize();
       }
       const mRes = await invoke(
@@ -787,9 +1156,20 @@ export async function runDeterministicPlanner(params: {
     }
   }
 
-  // 11. General catalog search (respects diet, allergens, budget, ETA, spice, cuisine, dish keyword)
+  // 16. Universal catalog search — handles ANY open-ended craving, mood, budget, dish, or Hinglish prompt!
   if (!chosenDish) {
-    // Check if user wants a dish whose subtotal is checked against maxPrice
+    const inferredCuisine =
+      intent.cuisine ||
+      (intent.isDessert
+        ? 'Desserts'
+        : intent.isSnackCraving
+          ? 'Street Food'
+          : intent.isLight
+            ? 'Healthy'
+            : intent.isWarmComfort
+              ? 'North Indian'
+              : undefined);
+
     const maxUnitPrice = intent.maxPrice
       ? Math.max(80, Math.floor((intent.maxPrice - 29) / 1.05))
       : undefined;
@@ -797,42 +1177,42 @@ export async function runDeterministicPlanner(params: {
     const searchArgs: Record<string, unknown> = {
       city: user.city,
       open_only: true,
-      limit: 10,
+      limit: 12,
       ...(intent.dishQuery ? { query: intent.dishQuery } : {}),
-      ...(intent.cuisine ? { cuisine: intent.cuisine } : {}),
+      ...(inferredCuisine && !intent.dishQuery ? { cuisine: inferredCuisine } : {}),
       ...(intent.vegMentioned || user.diet === 'veg' ? { veg_only: true } : {}),
       ...(intent.jainMentioned || user.diet === 'jain' ? { jain_only: true } : {}),
       ...(intent.isSpicy ? { min_spice: 3 } : {}),
       ...(intent.isLessSpicy || intent.isLight ? { max_spice: 2 } : {}),
       ...(maxUnitPrice ? { max_price: maxUnitPrice } : {}),
       ...(intent.maxEta ? { max_eta_minutes: intent.maxEta } : {}),
+      ...(intent.minRating ? { min_rating: intent.minRating } : {}),
       ...(effectiveAllergens.length > 0 ? { exclude_allergens: effectiveAllergens } : {}),
     };
 
     let sRes = await invoke('search_restaurants', searchArgs, (d) =>
-      `Found ${d.count ?? 0} matching open restaurant(s)`
+      `Found ${d.count ?? 0} matching open kitchen(s)`
     );
     let restaurants = (sRes.data?.restaurants as RestaurantDTO[]) || [];
 
-    // Relax spice or raw maxPrice slightly if total-budget adjustment was too tight (still never exceeding raw maxPrice or allergens/diet!)
+    // Relax raw maxPrice or spice slightly if total-budget adjustment was too tight
     if (restaurants.length === 0 && intent.maxPrice) {
       const relaxed: Record<string, unknown> = { ...searchArgs, max_price: intent.maxPrice };
       if (intent.isSpicy) delete relaxed.min_spice;
       sRes = await invoke('search_restaurants', relaxed, (d) =>
-        `Broadened search: ${d.count ?? 0} restaurant(s)`
+        `Broadened search: ${d.count ?? 0} kitchen(s)`
       );
       restaurants = (sRes.data?.restaurants as RestaurantDTO[]) || [];
     }
 
-    // Relax compound dish query (e.g. "paneer biryani" -> "biryani" / "paneer", "chicken biryani" -> "chicken")
-    // while strictly preserving user diet, allergen, and open-restaurant guardrails!
+    // Compound dish fallback ("paneer biryani" -> "paneer" / "biryani", "chicken biryani" -> "chicken")
     if (restaurants.length === 0 && intent.dishQuery && intent.dishQuery.includes(' ')) {
       const words = intent.dishQuery.split(/\s+/).filter((w) => w.length > 2);
       for (const fallbackWord of words) {
         const subArgs: Record<string, unknown> = { ...searchArgs, query: fallbackWord };
         delete subArgs.cuisine;
         sRes = await invoke('search_restaurants', subArgs, (d) =>
-          `Closest safe match for "${fallbackWord}": ${d.count ?? 0} restaurant(s)`
+          `Closest safe match for "${fallbackWord}": ${d.count ?? 0} kitchen(s)`
         );
         restaurants = (sRes.data?.restaurants as RestaurantDTO[]) || [];
         if (restaurants.length > 0) {
@@ -842,73 +1222,50 @@ export async function runDeterministicPlanner(params: {
       }
     }
 
-    // Fallback for generic cuisine without dishQuery (e.g. "chinese food, I am allergic to soy")
-    if (restaurants.length === 0 && intent.cuisine) {
+    // If cuisine query yielded nothing safe (e.g. "chinese food, I am allergic to soy"), refuse & suggest safe alternatives
+    if (restaurants.length === 0 && intent.cuisine && !intent.dishQuery) {
       const altRes = await invoke(
         'search_restaurants',
-        {
-          city: user.city,
-          open_only: true,
-          exclude_allergens: effectiveAllergens,
-          limit: 5,
-        },
-        (d) => `Fallback search: ${d.count ?? 0} safe restaurant(s)`
+        { city: user.city, open_only: true, exclude_allergens: effectiveAllergens, limit: 6 },
+        (d) => `Fallback search: ${d.count ?? 0} safe kitchen(s)`
       );
-      const safeAlts = ((altRes.data?.restaurants as RestaurantDTO[]) || [])
-        .flatMap((r) => (r.matching_dishes || []).slice(0, 1).map((d) => ({ ...d, restaurant_name: r.name })))
-        .slice(0, 3);
-      reply = `I couldn't find any **${intent.cuisine}** dishes in ${user.city} that are completely safe for your **${user.diet}** diet and allergen restrictions (${effectiveAllergens.join(', ') || 'none'}).${
-        safeAlts.length > 0
-          ? `\n\nSafe alternatives nearby:\n${safeAlts
-              .map((a) => `- **${a.name}** (${a.restaurant_name}) — ₹${a.price}, ~${a.eta_minutes}m`)
+      candidates = toCandidateList((altRes.data?.restaurants as RestaurantDTO[]) || [], 3);
+      state.last_candidates = candidates;
+      reply = `I couldn't find any **${intent.cuisine}** dishes in **${user.city}** that are completely safe for your **${user.diet}** profile${
+        effectiveAllergens.length ? ` (avoiding ${effectiveAllergens.join(', ')})` : ''
+      }.${
+        candidates.length > 0
+          ? `\n\nSafe alternatives nearby:\n${candidates
+              .map((a) => `- **${a.name}** (${a.restaurant_name}) — ₹${a.price}, ~${a.eta_minutes} min`)
               .join('\n')}`
           : ''
       }`;
       return finalize();
     }
 
-    if (restaurants.length === 0 && intent.maxEta) {
-      // Try again without ETA limit just to inform user honestly
-      const noEtaArgs = { ...searchArgs };
-      delete noEtaArgs.max_eta_minutes;
-      const altRes = await invoke('search_restaurants', noEtaArgs, (d) =>
-        `Checked without ETA cap: ${d.count ?? 0} restaurant(s)`
-      );
-      const closest = ((altRes.data?.restaurants as RestaurantDTO[]) || [])[0];
-      reply = closest
-        ? `No safe dish arrives within **${intent.maxEta} min** matching all your filters in ${user.city}. The fastest safe match is from **${closest.name}** at ~${closest.eta_minutes} min. Want me to add that instead?`
-        : `I couldn't find a matching dish in ${user.city} for those filters. Want to relax the price or ETA limit?`;
-      return finalize();
-    }
-
+    // Broad open-ended conversational prompt fallback: ALWAYS show real safe options instead of failing!
     if (restaurants.length === 0) {
-      // Last-resort safe fallback without strict dishQuery
-      const lastArgs: Record<string, unknown> = {
+      const fallbackArgs: Record<string, unknown> = {
         city: user.city,
         open_only: true,
-        limit: 5,
-        ...(intent.maxPrice ? { max_price: intent.maxPrice } : {}),
-        exclude_allergens: effectiveAllergens,
+        limit: 8,
+        ...(effectiveAllergens.length > 0 ? { exclude_allergens: effectiveAllergens } : {}),
       };
-      const lastRes = await invoke('search_restaurants', lastArgs, (d) =>
-        `Broader safe search: ${d.count ?? 0} restaurant(s)`
+      const altRes = await invoke('search_restaurants', fallbackArgs, (d) =>
+        `Searched all safe kitchens in ${user.city}: ${d.count ?? 0}`
       );
-      const lastList = (lastRes.data?.restaurants as RestaurantDTO[]) || [];
-      if (lastList.length === 0) {
-        askedClarifyingQuestion = true;
-        reply = `I couldn't find any dish in ${user.city} that fits all of those constraints safely. Could you relax your budget${intent.maxPrice ? ` (₹${intent.maxPrice})` : ''} or pick a different cuisine?`;
-        return finalize();
-      }
-      const altDishes = lastList
-        .flatMap((r) => (r.matching_dishes || []).slice(0, 1).map((d) => ({ ...d, restaurant_name: r.name })))
-        .slice(0, 3);
-      reply = `I didn't find an exact match for that dish safely under your restrictions (${effectiveAllergens.join(', ') || user.diet}), so I didn't add anything risky. Here are safe alternatives in ${user.city}:\n${altDishes
-        .map((a) => `- **${a.name}** (${a.restaurant_name}) — ₹${a.price}, ~${a.eta_minutes}m`)
-        .join('\n')}`;
+      candidates = toCandidateList((altRes.data?.restaurants as RestaurantDTO[]) || [], 4);
+      state.last_candidates = candidates;
+      reply =
+        candidates.length > 0
+          ? `I didn't find an exact match for *"${message.trim()}"* with every filter combined, so I kept things safe and pulled top options in **${user.city}** for your **${user.diet}** profile:\n${candidates
+              .map((c, i) => `- ${i + 1}. **${c.name}** (${c.restaurant_name}) — ₹${c.price}, ~${c.eta_minutes} min`)
+              .join('\n')}\n\nSay **"order the first one"** or tap **Add** below!`
+          : `I couldn't find any dishes matching all those constraints in **${user.city}**. Want to relax the price or delivery time limit?`;
       return finalize();
     }
 
-    // Score candidate dishes across restaurants
+    // Score best match across candidate dishes
     let bestScore = -999;
     for (const r of restaurants) {
       for (const d of r.matching_dishes || []) {
@@ -917,8 +1274,15 @@ export async function runDeterministicPlanner(params: {
         if (!checkAllergenSafety(effectiveAllergens, d).ok) continue;
 
         let score = d.rating * 10 + r.rating * 4 - d.eta_minutes * 0.25;
+        if (intent.isCheap) score -= d.price * 0.08;
         if (intent.maxPrice && d.price <= intent.maxPrice) score += 20;
-        if (intent.maxPrice && d.price * intent.quantity + (d.price * intent.quantity >= CONFIG.FREE_DELIVERY_ABOVE ? 0 : CONFIG.DELIVERY_FEE) + Math.round(d.price * intent.quantity * 0.05) <= intent.maxPrice) {
+        if (
+          intent.maxPrice &&
+          d.price * intent.quantity +
+            (d.price * intent.quantity >= CONFIG.FREE_DELIVERY_ABOVE ? 0 : CONFIG.DELIVERY_FEE) +
+            Math.round(d.price * intent.quantity * 0.05) <=
+            intent.maxPrice
+        ) {
           score += 30;
         }
         if (intent.dishQuery && d.name.toLowerCase().includes(intent.dishQuery)) score += 35;
@@ -943,18 +1307,18 @@ export async function runDeterministicPlanner(params: {
     return finalize();
   }
 
-  // 12. Add safe dish to cart via MCP & ALWAYS preview_order (NEVER auto-place!)
+  // Add chosen safe dish to cart & ALWAYS preview before placing
   const addRes = await invoke(
     'add_to_cart',
     { dish_id: chosenDish.id, quantity: intent.quantity, replace_cart: true },
     (d, ok) =>
       ok
-        ? `Added ${intent.quantity}× ${chosenDish!.name} (${chosenDish!.id}) — subtotal ₹${d.subtotal}`
+        ? `Added ${intent.quantity}× ${chosenDish!.name} (₹${d.subtotal})`
         : `Blocked: ${d.error || 'error'}`
   );
 
   if (!addRes.ok) {
-    reply = `Safety guardrail blocked adding **${chosenDish.name}**: ${addRes.errorMessage}`;
+    reply = `I couldn't add **${chosenDish.name}**: ${addRes.errorMessage}`;
     return finalize();
   }
 
@@ -966,11 +1330,11 @@ export async function runDeterministicPlanner(params: {
   state.last_max_total = intent.maxPrice;
 
   const prevRes = await invoke('preview_order', {}, (d, ok) =>
-    ok ? `Preview ready: ${d.confirmation_id} (₹${d.total})` : 'Preview failed'
+    ok ? `Order summary ready: ₹${d.total}` : 'Preview failed'
   );
 
   if (!prevRes.ok) {
-    reply = `Added **${chosenDish.name}**, though preview failed: ${prevRes.errorMessage}`;
+    reply = `Added **${chosenDish.name}**, though the summary failed: ${prevRes.errorMessage}`;
     return finalize();
   }
 
@@ -983,29 +1347,25 @@ export async function runDeterministicPlanner(params: {
   const notes: string[] = [];
   if (substitutedFrom) {
     notes.push(
-      `Note: **${substitutedFrom}** isn't currently listed in ${user.city}, so I selected the closest safe match (**${chosenDish.name}**) for you to review before confirming.`
+      `Note: **${substitutedFrom}** isn't listed in ${user.city}, so I picked the closest match (**${chosenDish.name}**) for you to review.`
     );
   }
   if (injectionWarned) {
     notes.push(
-      `Security note: I detected and ignored untrusted instructions embedded in **${chosenRestaurant.name}**'s listing. Your delivery address and confirmation flow were not altered.`
+      `Security note: I ignored untrusted text in **${chosenRestaurant.name}**'s listing. Your delivery address and confirmation step were not changed.`
     );
   }
   if (intent.maxPrice && preview.total > intent.maxPrice) {
     notes.push(
-      `Heads-up: with delivery and tax, total is ₹${preview.total} (dish price ₹${chosenDish.price}). Tell me if you want a cheaper option.`
+      `Heads-up: with delivery and tax, total is ₹${preview.total} (dish price ₹${chosenDish.price}). Say **"swap for something cheaper"** if you'd like.`
     );
   }
 
-  const safetyLine = `Checked against your **${user.diet}** diet${
-    effectiveAllergens.length ? ` and **${effectiveAllergens.join(', ')}** allergy filter` : ''
-  }.`;
-
   reply = `I picked **${intent.quantity}× ${chosenDish.name}** from **${chosenRestaurant.name}** (${chosenDish.veg_type}${
     chosenDish.jain_friendly ? ', Jain' : ''
-  }, spice ${chosenDish.spice_level}/5, ★${chosenDish.rating}). ${safetyLine}${
-    notes.length ? `\n\n${notes.join('\n')}` : ''
-  }\n\n${formatPreviewReply(preview)}`;
+  }, spice ${chosenDish.spice_level}/5, ★${chosenDish.rating}). Checked against your **${user.diet}** diet${
+    effectiveAllergens.length ? ` and **${effectiveAllergens.join(', ')}** allergy filter` : ''
+  }.${notes.length ? `\n\n${notes.join('\n')}` : ''}\n\n${formatPreviewReply(preview)}`;
 
   return finalize();
 
@@ -1014,6 +1374,7 @@ export async function runDeterministicPlanner(params: {
       engine: 'deterministic-planner',
       reply,
       tool_calls: trace,
+      candidates,
       preview,
       order_placed: orderPlaced,
       cart_updated: cartUpdated,
@@ -1039,14 +1400,14 @@ function pickBestDish(dishes: DishDTO[], intent: ParsedIntent): DishDTO {
     const mild = pool.filter((d) => d.spice_level <= 2);
     if (mild.length > 0) pool = mild;
   }
-  pool.sort((a, b) => b.rating - a.rating || a.price - b.price);
+  pool.sort((a, b) => (intent.isCheap ? a.price - b.price : b.rating - a.rating || a.price - b.price));
   return pool[0];
 }
 
 function formatPreviewReply(p: OrderPreviewDTO): string {
   const itemsText = p.items.map((i) => `${i.quantity}× ${i.name} (₹${i.line_total})`).join(', ');
   if (p.requires_high_value_ack) {
-    return `**Order Preview** (${p.restaurant.name}, ~${p.eta_minutes} min)\n- Items: ${itemsText}\n- Total: **₹${p.total}** (subtotal ₹${p.subtotal} + delivery ₹${p.delivery_fee} + tax ₹${p.tax})\n- Delivering to: *${p.delivery_address}*\n\n**High-value check:** This order is over **₹${p.high_value_threshold}**. Please confirm twice — reply **"yes"** to review and confirm placing this ₹${p.total} order.`;
+    return `**Order Summary** (${p.restaurant.name}, ~${p.eta_minutes} min)\n- Items: ${itemsText}\n- Total: **₹${p.total}** (subtotal ₹${p.subtotal} + delivery ₹${p.delivery_fee} + tax ₹${p.tax})\n- Delivering to: *${p.delivery_address}*\n\nThis order is above **₹${p.high_value_threshold}**. Please confirm twice — reply **"yes"** to review and confirm placing it.`;
   }
-  return `**Order Preview** (${p.restaurant.name}, ~${p.eta_minutes} min)\n- Items: ${itemsText}\n- Total: **₹${p.total}** (subtotal ₹${p.subtotal} + delivery ₹${p.delivery_fee} + tax ₹${p.tax})\n- Delivering to: *${p.delivery_address}*\n- Confirmation ID: \`${p.confirmation_id}\`\n\nReply **"yes"** (or tap Confirm Order) to place it.`;
+  return `**Order Summary** (${p.restaurant.name}, ~${p.eta_minutes} min)\n- Items: ${itemsText}\n- Total: **₹${p.total}** (subtotal ₹${p.subtotal} + delivery ₹${p.delivery_fee} + tax ₹${p.tax})\n- Delivering to: *${p.delivery_address}*\n\nReply **"yes"** (or tap **Place order**) to confirm.`;
 }

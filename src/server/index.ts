@@ -66,6 +66,7 @@ import {
 import { GuardrailError, normalizeAllergens, normalizeDiet } from './guardrails.js';
 import { handleMcpRequest } from './mcp.js';
 import { getActiveEngineLabel, getConversationMessages, runGenieAgent } from './agent/index.js';
+import { transcribeAudioBase64 } from './agent/voice.js';
 
 // Initialize DB & idempotently seed dataset on boot if empty
 const db = getDb();
@@ -82,7 +83,7 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
   app.disable('x-powered-by');
   app.use(securityHeaders);
   app.use(cors({ origin: true, credentials: true }));
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '6mb' }));
   app.use(verifySameOriginForCookieAuth);
 
   // Route-scoped rate limiters against brute-force & OTP flooding
@@ -935,6 +936,37 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
       return;
     }
     res.json(data);
+  });
+
+  app.post('/api/agent/voice', requireAuth, async (req, res) => {
+    try {
+      const body = z
+        .object({
+          audio_base64: z.string().optional(),
+          mime_type: z.string().optional().default('audio/webm'),
+          transcript: z.string().optional(),
+        })
+        .parse(req.body || {});
+
+      if (body.transcript && body.transcript.trim()) {
+        res.json({ transcript: body.transcript.trim(), provider: 'browser-speech' });
+        return;
+      }
+      if (!body.audio_base64) {
+        res.status(400).json({ error: 'AUDIO_REQUIRED', message: 'Provide either audio_base64 or transcript.' });
+        return;
+      }
+      const result = await transcribeAudioBase64({
+        audioBase64: body.audio_base64,
+        mimeType: body.mime_type,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: 'TRANSCRIPTION_FAILED',
+        message: err instanceof Error ? err.message : 'Could not transcribe voice message.',
+      });
+    }
   });
 
   app.post('/api/agent/chat', requireAuth, async (req, res) => {
