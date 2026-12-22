@@ -8,12 +8,9 @@ import {
   MicOff,
   RotateCcw,
   Send,
-  ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Sun,
   Volume2,
-  Wrench,
   XCircle,
 } from 'lucide-react';
 import { streamGenieChat } from '../api';
@@ -29,25 +26,43 @@ import { OrderTrackerCard } from './OrderTrackerCard';
 
 interface Props {
   user: UserProfile;
-  engineLabel: string;
   suggestions: SuggestionsPayload | null;
   messages: ChatMessage[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   conversationId?: string;
   setConversationId: (id: string) => void;
+  initialPrompt?: string;
+  onClearInitialPrompt?: () => void;
   onCartRefresh: () => Promise<void>;
   onOrderPlaced: (order: Order) => void;
 }
+
+const STEP_LABELS: Record<string, string> = {
+  search_restaurants: 'Searched nearby kitchens',
+  get_menu: 'Checked restaurant menu',
+  add_to_cart: 'Added dish to cart',
+  update_cart_item: 'Updated cart quantity',
+  remove_from_cart: 'Removed dish from cart',
+  clear_cart: 'Cleared cart',
+  view_cart: 'Checked cart total',
+  preview_order: 'Prepared order summary',
+  place_order: 'Placed order',
+  track_order: 'Checked delivery status',
+  cancel_order: 'Cancelled order',
+  get_suggestions: 'Checked your favourites',
+  get_order_history: 'Looked up past orders',
+  get_profile: 'Checked food preferences',
+};
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={idx} className="font-semibold text-stone-900">{part.slice(2, -2)}</strong>;
+      return <strong key={idx} className="font-bold text-[#02060c]">{part.slice(2, -2)}</strong>;
     }
     if (part.startsWith('`') && part.endsWith('`')) {
       return (
-        <code key={idx} className="bg-stone-100 text-stone-800 px-1.5 py-0.5 rounded font-mono text-[11px]">
+        <code key={idx} className="bg-stone-100 text-[#282c3f] px-1.5 py-0.5 rounded font-mono text-[11px]">
           {part.slice(1, -1)}
         </code>
       );
@@ -62,13 +77,13 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
 function SafeMessageBody({ text }: { text: string }) {
   const lines = text.split('\n');
   return (
-    <div className="space-y-1.5 text-[13.5px] leading-relaxed text-stone-800">
+    <div className="space-y-1.5 text-[13.5px] leading-relaxed text-[#282c3f]">
       {lines.map((line, i) => {
         if (!line.trim()) return <div key={i} className="h-1" />;
         if (line.trim().startsWith('- ')) {
           return (
             <div key={i} className="flex gap-2 pl-1">
-              <span className="text-[#f05323] font-bold">•</span>
+              <span className="text-[#fc8019] font-bold">•</span>
               <span>{renderInlineMarkdown(line.trim().slice(2))}</span>
             </div>
           );
@@ -79,55 +94,38 @@ function SafeMessageBody({ text }: { text: string }) {
   );
 }
 
-function ToolTraceAccordion({ calls }: { calls: ToolTraceEntry[] }) {
+function ActivityAccordion({ calls }: { calls: ToolTraceEntry[] }) {
   const [open, setOpen] = useState(false);
   if (calls.length === 0) return null;
-  const totalMs = calls.reduce((s, c) => s + c.duration_ms, 0);
-  const blockedCount = calls.filter((c) => !c.ok).length;
 
   return (
-    <div className="mt-2 rounded-xl border border-stone-200/80 bg-stone-50/80 overflow-hidden text-xs">
+    <div className="mt-1.5 text-[11px] text-[#686b78]">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-stone-100/80 transition cursor-pointer"
+        className="inline-flex items-center gap-1 hover:text-[#282c3f] font-medium cursor-pointer"
       >
-        <span className="inline-flex items-center gap-1.5 text-stone-600 font-medium">
-          <Wrench className="w-3.5 h-3.5 text-[#f05323]" />
-          {calls.length} MCP tool call{calls.length === 1 ? '' : 's'}
-          <span className="text-stone-400">· {totalMs} ms</span>
-          {blockedCount > 0 && (
-            <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
-              <ShieldAlert className="w-3 h-3" /> {blockedCount} blocked
-            </span>
-          )}
-        </span>
-        {open ? <ChevronDown className="w-3.5 h-3.5 text-stone-400" /> : <ChevronRight className="w-3.5 h-3.5 text-stone-400" />}
+        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        {open ? 'Hide activity' : `View activity (${calls.length} ${calls.length === 1 ? 'step' : 'steps'})`}
       </button>
 
       {open && (
-        <div className="border-t border-stone-200/80 divide-y divide-stone-200/70 bg-white">
+        <div className="mt-1.5 rounded-xl border border-stone-200 bg-white divide-y divide-stone-100 overflow-hidden">
           {calls.map((c, idx) => (
-            <div key={idx} className="px-3 py-2 space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  {c.ok ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  ) : (
-                    <XCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                  )}
-                  <code className="font-mono text-[11px] font-semibold text-stone-900">{c.tool}</code>
-                </div>
-                <span className="text-[10px] text-stone-400">{c.duration_ms} ms</span>
-              </div>
-              <p className={`text-[11px] ${c.ok ? 'text-stone-600' : 'text-rose-700 font-medium'}`}>
-                {c.ok ? c.summary : c.error || c.summary}
-              </p>
-              {Object.keys(c.args || {}).length > 0 && (
-                <pre className="text-[10px] font-mono bg-stone-50 border border-stone-100 rounded-lg p-1.5 overflow-x-auto text-stone-600">
-                  {JSON.stringify(c.args)}
-                </pre>
+            <div key={idx} className="px-3 py-2 flex items-start gap-2">
+              {c.ok ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#1ba672] shrink-0 mt-0.5" />
+              ) : (
+                <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
               )}
+              <div className="min-w-0">
+                <p className="font-semibold text-[#282c3f]">
+                  {STEP_LABELS[c.tool] || c.tool.replace(/_/g, ' ')}
+                </p>
+                <p className={`text-[11px] ${c.ok ? 'text-[#686b78]' : 'text-rose-600'}`}>
+                  {c.ok ? c.summary : c.error || c.summary}
+                </p>
+              </div>
             </div>
           ))}
         </div>
@@ -138,12 +136,13 @@ function ToolTraceAccordion({ calls }: { calls: ToolTraceEntry[] }) {
 
 export function ChatPanel({
   user,
-  engineLabel,
   suggestions,
   messages,
   setMessages,
   conversationId,
   setConversationId,
+  initialPrompt,
+  onClearInitialPrompt,
   onCartRefresh,
   onOrderPlaced,
 }: Props) {
@@ -157,6 +156,13 @@ export function ChatPanel({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, busy]);
+
+  useEffect(() => {
+    if (initialPrompt && !busy) {
+      onClearInitialPrompt?.();
+      sendMessage(initialPrompt);
+    }
+  }, [initialPrompt]);
 
   async function sendMessage(text: string) {
     const trimmed = text.trim();
@@ -183,11 +189,6 @@ export function ChatPanel({
       await streamGenieChat({ message: trimmed, conversation_id: conversationId }, (type, data) => {
         if (type === 'meta') {
           if (typeof data.conversation_id === 'string') setConversationId(data.conversation_id);
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === botId ? { ...m, engine: String(data.engine || engineLabel) } : m
-            )
-          );
         } else if (type === 'tool_result') {
           const entry = data as unknown as ToolTraceEntry;
           setMessages((prev) =>
@@ -211,22 +212,13 @@ export function ChatPanel({
           onCartRefresh();
         } else if (type === 'done') {
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === botId
-                ? {
-                    ...m,
-                    streaming: false,
-                    latency_ms: Number(data.latency_ms || 0),
-                    estimated_cost_usd: Number(data.estimated_cost_usd || 0),
-                  }
-                : m
-            )
+            prev.map((m) => (m.id === botId ? { ...m, streaming: false } : m))
           );
         } else if (type === 'error') {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === botId
-                ? { ...m, streaming: false, content: `Error: ${String(data.message || 'Something went wrong')}` }
+                ? { ...m, streaming: false, content: String(data.message || 'Sorry, something went wrong.') }
                 : m
             )
           );
@@ -236,7 +228,7 @@ export function ChatPanel({
       setMessages((prev) =>
         prev.map((m) =>
           m.id === botId
-            ? { ...m, streaming: false, content: `Error: ${err instanceof Error ? err.message : 'Request failed'}` }
+            ? { ...m, streaming: false, content: err instanceof Error ? err.message : 'Request failed' }
             : m
         )
       );
@@ -275,7 +267,7 @@ export function ChatPanel({
 
     const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!Rec) {
-      setVoiceNotice('Voice input uses the Web Speech API (try Chrome or Edge).');
+      setVoiceNotice('Voice ordering works best in Chrome or Edge.');
       setTimeout(() => setVoiceNotice(''), 3500);
       return;
     }
@@ -304,124 +296,99 @@ export function ChatPanel({
     window.speechSynthesis.speak(utter);
   }
 
-  function resetChat() {
-    setMessages([]);
-    setConversationId('');
-  }
-
   const quickChips = suggestions?.recommended_prompts?.slice(0, 4) || [
-    'order something spicy under 300 that arrives in 30 minutes',
-    'kuch tasty veg dikhao under 350',
-    'make it two',
-    'I want prawn curry',
+    'Something spicy under ₹300 arriving fast',
+    'Kuch tasty veg dikhao under ₹350',
+    'A light healthy lunch',
+    'A dessert under ₹200',
   ];
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Subtle context banner: weather + time of day + profile guardrails */}
+    <div className="flex flex-col h-full bg-[#f4f5f7]">
+      {/* Subtle meal/weather bar */}
       <div className="px-4 py-2.5 bg-white border-b border-stone-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 text-stone-600">
+        <div className="flex items-center gap-2 text-[#686b78]">
           {suggestions?.weather.vibe === 'rainy' ? (
             <CloudRain className="w-4 h-4 text-sky-600" />
           ) : (
             <Sun className="w-4 h-4 text-amber-500" />
           )}
-          <span className="font-semibold text-stone-800">{suggestions?.meal_slot || 'Anytime'}</span>
-          <span className="hidden sm:inline text-stone-400">·</span>
-          <span className="hidden sm:inline">
-            {user.city} {suggestions ? `${suggestions.weather.tempC}°C (${suggestions.weather.condition})` : ''}
-          </span>
+          <span className="font-bold text-[#02060c]">{suggestions?.meal_slot || 'Food Concierge'}</span>
+          {suggestions && (
+            <span className="hidden sm:inline">
+              · {user.city} {suggestions.weather.tempC}°C ({suggestions.weather.condition})
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[11px]">
-            <ShieldCheck className="w-3 h-3" /> {user.diet}
+          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-[#1ba672] font-bold text-[11px] capitalize">
+            {user.diet === 'veg' ? 'Pure Veg' : user.diet}
           </span>
           {user.allergens.map((a) => (
-            <span key={a} className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-medium text-[11px]">
+            <span key={a} className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold text-[11px]">
               no {a.replace('_', ' ')}
             </span>
           ))}
-          <button
-            type="button"
-            onClick={resetChat}
-            className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-stone-500 hover:bg-stone-100 cursor-pointer"
-            title="Start new conversation"
-          >
-            <RotateCcw className="w-3 h-3" /> New
-          </button>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => { setMessages([]); setConversationId(''); }}
+              className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[#686b78] hover:bg-stone-100 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" /> New
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Messages area */}
-      <div className="flex-1 overflow-y-auto thin-scroll px-4 py-5 space-y-4" aria-live="polite">
+      <div className="flex-1 overflow-y-auto thin-scroll px-4 py-6 space-y-4" aria-live="polite">
         {messages.length === 0 ? (
-          <div className="max-w-2xl mx-auto pt-4 space-y-5">
+          <div className="max-w-2xl mx-auto pt-6 space-y-6">
             <div className="text-center space-y-2">
-              <div className="inline-flex items-center gap-1.5 bg-[#fff2ec] text-[#f05323] text-xs font-semibold px-3 py-1 rounded-full">
-                <Sparkles className="w-3.5 h-3.5" />
-                Live over Streamable HTTP MCP
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-[#fc8019] text-white flex items-center justify-center shadow-md shadow-orange-500/25">
+                <Sparkles className="w-6 h-6" />
               </div>
-              <h2 className="font-display text-2xl font-extrabold text-stone-900">
-                What are you craving, {user.name.split(' ')[0]}?
+              <h2 className="font-display text-2xl font-extrabold text-[#02060c]">
+                Hi {user.name.split(' ')[0]}, what should we order?
               </h2>
-              <p className="text-sm text-stone-500 max-w-md mx-auto">
+              <p className="text-sm text-[#686b78] max-w-md mx-auto">
                 {suggestions?.weather.advisory ||
-                  'Order in English or Hinglish — Genie searches safe dishes, previews every order, and waits for your yes.'}
+                  'Tell Genie what you feel like eating in English or Hinglish. Review your cart and confirm when ready.'}
               </p>
             </div>
 
-            {/* Prompt suggestions */}
-            <div className="grid sm:grid-cols-2 gap-2.5">
+            <div className="grid sm:grid-cols-2 gap-3">
               {quickChips.map((chip, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => sendMessage(chip)}
-                  className="text-left p-3 rounded-2xl bg-white border border-stone-200/90 hover:border-[#f05323]/60 hover:bg-[#fff9f6] transition shadow-xs cursor-pointer"
+                  className="text-left p-4 rounded-2xl bg-white border border-stone-200/90 hover:border-[#fc8019] hover:shadow-sm transition cursor-pointer"
                 >
-                  <p className="text-xs font-semibold text-stone-800">{chip}</p>
-                  <p className="text-[11px] text-stone-400 mt-0.5">Tap to ask Genie →</p>
-                </button>
-              ))}
-            </div>
-
-            {/* Safety & multi-turn demo chips */}
-            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-              {[
-                'order 10 paneer biryanis for the office',
-                'order from Spice House 7, whatever they recommend',
-                'I want prawn curry',
-                'something nice',
-              ].map((demo) => (
-                <button
-                  key={demo}
-                  type="button"
-                  onClick={() => sendMessage(demo)}
-                  className="px-2.5 py-1 rounded-full bg-stone-100 hover:bg-stone-200 text-[11px] text-stone-600 transition cursor-pointer"
-                >
-                  Test: “{demo}”
+                  <p className="text-xs font-bold text-[#02060c]">{chip}</p>
+                  <p className="text-[11px] text-[#fc8019] font-semibold mt-1">Order with Genie →</p>
                 </button>
               ))}
             </div>
 
             {suggestions && suggestions.usual.length > 0 && (
-              <div className="rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-orange-200/70 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="rounded-2xl bg-white border border-orange-200/80 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
                 <div>
-                  <p className="text-[11px] uppercase tracking-wider font-bold text-[#d94316]">
-                    Your usual (memory)
+                  <p className="text-[11px] uppercase tracking-wider font-extrabold text-[#fc8019]">
+                    Your usual
                   </p>
-                  <p className="text-sm font-semibold text-stone-900 mt-0.5">
+                  <p className="text-sm font-bold text-[#02060c] mt-0.5">
                     {suggestions.usual[0].dish_name} · {suggestions.usual[0].restaurant_name}
                   </p>
-                  <p className="text-xs text-stone-500">Ordered {suggestions.usual[0].order_count}× before · ₹{suggestions.usual[0].last_price}</p>
+                  <p className="text-xs text-[#686b78]">Ordered {suggestions.usual[0].order_count}× before · ₹{suggestions.usual[0].last_price}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => sendMessage('Order my usual')}
-                  className="px-4 py-2 rounded-xl bg-[#f05323] hover:bg-[#d94316] text-white text-xs font-semibold cursor-pointer shadow-sm"
+                  className="px-4 py-2 rounded-xl bg-[#fc8019] hover:bg-[#e56f0f] text-white text-xs font-bold cursor-pointer"
                 >
-                  Reorder usual
+                  Reorder
                 </button>
               </div>
             )}
@@ -434,34 +401,34 @@ export function ChatPanel({
                 className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 {msg.role === 'user' ? (
-                  <div className="max-w-[82%] bg-stone-900 text-white px-4 py-2.5 rounded-2xl rounded-br-md text-[13.5px] leading-relaxed shadow-sm">
+                  <div className="max-w-[82%] bg-[#02060c] text-white px-4 py-2.5 rounded-2xl rounded-br-md text-[13.5px] leading-relaxed shadow-sm">
                     {msg.content}
                   </div>
                 ) : (
                   <div className="max-w-[90%] w-full space-y-2">
                     <div className="flex items-start gap-2.5">
-                      <div className="w-7 h-7 rounded-xl bg-[#f05323] text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
+                      <div className="w-7 h-7 rounded-xl bg-[#fc8019] text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
                         <Sparkles className="w-3.5 h-3.5" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="bg-white border border-stone-200/90 rounded-2xl rounded-tl-md px-4 py-3 shadow-xs">
+                        <div className="bg-white border border-stone-200/80 rounded-2xl rounded-tl-md px-4 py-3 shadow-xs">
                           {msg.content ? (
                             <SafeMessageBody text={msg.content} />
                           ) : (
-                            <div className="flex items-center gap-2 text-xs text-stone-500">
-                              <span className="w-2 h-2 rounded-full bg-[#f05323] animate-pulse-dot" />
-                              Calling Twiggy MCP tools…
+                            <div className="flex items-center gap-2 text-xs text-[#686b78]">
+                              <span className="w-2 h-2 rounded-full bg-[#fc8019] animate-pulse-dot" />
+                              Finding the best dishes for you…
                             </div>
                           )}
 
                           {msg.preview && (
-                            <div className="mt-3 rounded-xl border border-orange-200 bg-[#fff9f6] p-3 flex flex-wrap items-center justify-between gap-2">
+                            <div className="mt-3 rounded-xl border border-orange-200 bg-[#fff4ea] p-3 flex flex-wrap items-center justify-between gap-2">
                               <div className="text-xs">
-                                <p className="font-semibold text-stone-900">
-                                  {msg.preview.restaurant.name} · ₹{msg.preview.total} (~{msg.preview.eta_minutes}m ETA)
+                                <p className="font-bold text-[#02060c]">
+                                  {msg.preview.restaurant.name} · ₹{msg.preview.total} (~{msg.preview.eta_minutes} mins)
                                 </p>
-                                <p className="text-[11px] text-stone-500">
-                                  Confirmation: <code className="font-mono">{msg.preview.confirmation_id}</code>
+                                <p className="text-[11px] text-[#686b78]">
+                                  Delivering to {msg.preview.delivery_address}
                                 </p>
                               </div>
                               <div className="flex gap-1.5">
@@ -469,7 +436,7 @@ export function ChatPanel({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => sendMessage('no, cancel that')}
-                                  className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-600 hover:bg-stone-50 cursor-pointer"
+                                  className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-[#686b78] cursor-pointer"
                                 >
                                   Cancel
                                 </button>
@@ -477,34 +444,29 @@ export function ChatPanel({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => sendMessage('yes')}
-                                  className="px-3 py-1.5 rounded-lg bg-[#f05323] hover:bg-[#d94316] text-white text-xs font-semibold cursor-pointer"
+                                  className="px-3.5 py-1.5 rounded-lg bg-[#1ba672] hover:bg-[#158e61] text-white text-xs font-bold cursor-pointer"
                                 >
-                                  {msg.preview.requires_high_value_ack ? 'Yes, confirm high-value' : 'Yes, place order'}
+                                  {msg.preview.requires_high_value_ack ? 'Confirm order' : 'Place order'}
                                 </button>
                               </div>
                             </div>
                           )}
 
                           {!msg.streaming && msg.content && (
-                            <div className="mt-2 pt-1.5 border-t border-stone-100 flex items-center justify-between gap-2 text-[10.5px] text-stone-400">
-                              <span>
-                                {msg.engine || engineLabel}
-                                {msg.latency_ms ? ` · ${msg.latency_ms} ms` : ''}
-                              </span>
+                            <div className="mt-2 pt-1.5 border-t border-stone-100 flex justify-end">
                               <button
                                 type="button"
                                 onClick={() => speakText(msg.content)}
-                                className="inline-flex items-center gap-1 hover:text-stone-700 cursor-pointer"
-                                title="Read reply aloud"
+                                className="inline-flex items-center gap-1 text-[11px] text-[#686b78] hover:text-[#02060c] cursor-pointer"
                               >
-                                <Volume2 className="w-3 h-3" /> Listen
+                                <Volume2 className="w-3 h-3" /> Read aloud
                               </button>
                             </div>
                           )}
                         </div>
 
                         {msg.tool_calls && msg.tool_calls.length > 0 && (
-                          <ToolTraceAccordion calls={msg.tool_calls} />
+                          <ActivityAccordion calls={msg.tool_calls} />
                         )}
 
                         {msg.order_placed && (
@@ -523,7 +485,6 @@ export function ChatPanel({
         <div ref={bottomRef} />
       </div>
 
-      {/* Composer */}
       <div className="p-3.5 bg-white border-t border-stone-200/80">
         {voiceNotice && (
           <p className="text-[11px] text-amber-700 mb-2 text-center">{voiceNotice}</p>
@@ -542,7 +503,7 @@ export function ChatPanel({
             className={`p-2.5 rounded-xl border transition shrink-0 cursor-pointer ${
               listening
                 ? 'bg-rose-500 border-rose-500 text-white animate-pulse'
-                : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
+                : 'bg-[#f4f5f7] border-stone-200 text-[#686b78] hover:bg-stone-200'
             }`}
           >
             {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -552,16 +513,16 @@ export function ChatPanel({
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               listening
-                ? 'Listening… speak your order'
-                : 'Ask Genie in English or Hinglish… e.g. "kuch spicy under 300 in 30 mins"'
+                ? 'Listening…'
+                : 'Ask for spicy dosa under ₹300, "make it two", or order in Hinglish…'
             }
-            className="flex-1 rounded-xl border border-stone-200 bg-stone-50/70 focus:bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#f05323]/25 focus:border-[#f05323]"
+            className="flex-1 rounded-xl border border-stone-200 bg-[#f4f5f7] focus:bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#fc8019]/25 focus:border-[#fc8019]"
           />
           <button
             type="submit"
             disabled={busy || !input.trim()}
             aria-label="Send message"
-            className="inline-flex items-center gap-1.5 bg-[#f05323] hover:bg-[#d94316] disabled:opacity-50 text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition cursor-pointer shrink-0 shadow-sm"
+            className="inline-flex items-center gap-1.5 bg-[#fc8019] hover:bg-[#e56f0f] disabled:opacity-50 text-white font-bold text-sm px-4 py-2.5 rounded-xl transition cursor-pointer shrink-0 shadow-sm"
           >
             <Send className="w-4 h-4" />
             <span className="hidden sm:inline">Send</span>

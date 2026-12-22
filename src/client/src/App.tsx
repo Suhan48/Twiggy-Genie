@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ChevronDown,
   ClipboardList,
-  Compass,
+  Home,
   LogOut,
-  MessageSquareText,
-  Settings,
+  MapPin,
   ShoppingBag,
+  Sparkles,
+  User,
   UtensilsCrossed,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
@@ -18,7 +20,7 @@ import { OrderTrackerCard } from './components/OrderTrackerCard';
 import { ProfileMcpDialog } from './components/ProfileMcpDialog';
 import { GroupJoinPage, GroupOrderDialog } from './components/GroupOrderView';
 
-type ActiveTab = 'chat' | 'explore' | 'orders';
+type ActiveTab = 'home' | 'genie' | 'orders';
 
 export default function App() {
   const groupCodeParam =
@@ -27,15 +29,15 @@ export default function App() {
   const [joinGroupCode, setJoinGroupCode] = useState<string | null>(groupCodeParam);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
-  const [engineLabel, setEngineLabel] = useState('deterministic-planner');
-  const [tab, setTab] = useState<ActiveTab>('chat');
+  const [tab, setTab] = useState<ActiveTab>('home');
   const [cart, setCart] = useState<Cart | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [suggestions, setSuggestions] = useState<SuggestionsPayload | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string>('');
+  const [pendingGeniePrompt, setPendingGeniePrompt] = useState<string | undefined>(undefined);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [profileInitialTab, setProfileInitialTab] = useState<'profile' | 'security' | 'inbox' | 'mcp'>('profile');
+  const [profileInitialTab, setProfileInitialTab] = useState<'profile' | 'security' | 'inbox' | 'apps'>('profile');
   const [groupOpen, setGroupOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
@@ -47,12 +49,6 @@ export default function App() {
   }
 
   useEffect(() => {
-    api
-      .health()
-      .then((h) => {
-        setEngineLabel(h.engine);
-      })
-      .catch(() => {});
     api
       .me()
       .then(async (res) => {
@@ -89,12 +85,12 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#faf8f5]">
-        <div className="flex items-center gap-3 text-sm font-medium text-stone-600">
-          <div className="w-8 h-8 rounded-xl bg-[#f05323] text-white flex items-center justify-center animate-pulse">
-            <UtensilsCrossed className="w-4 h-4" />
+      <div className="min-h-screen flex items-center justify-center bg-[#f4f5f7]">
+        <div className="flex items-center gap-3 text-sm font-bold text-[#282c3f]">
+          <div className="w-9 h-9 rounded-2xl bg-[#fc8019] text-white flex items-center justify-center animate-pulse">
+            <UtensilsCrossed className="w-5 h-5" />
           </div>
-          Loading Twiggy Genie…
+          Twiggy
         </div>
       </div>
     );
@@ -114,43 +110,66 @@ export default function App() {
   const activeOrdersCount = orders.filter(
     (o) => !['DELIVERED', 'CANCELLED'].includes(o.status)
   ).length;
+  const cartCount = cart?.item_count || 0;
 
   return (
-    <div className="h-screen flex flex-col bg-[#faf8f5] overflow-hidden">
-      {/* Top navigation bar */}
-      <header className="h-14 shrink-0 bg-white border-b border-stone-200/80 px-4 flex items-center justify-between gap-3 z-20">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[#f05323] text-white flex items-center justify-center shadow-sm">
-            <UtensilsCrossed className="w-4 h-4" />
-          </div>
-          <div className="leading-tight">
-            <div className="font-display font-extrabold text-sm text-stone-900">Twiggy Genie</div>
-            <div className="text-[10px] text-stone-500 hidden sm:block">
-              {user.city} · MCP <code className="font-mono">/mcp</code>
-            </div>
-          </div>
-        </div>
-
-        <nav className="inline-flex rounded-xl bg-stone-100 p-1" aria-label="Primary">
+    <div className="h-screen flex flex-col bg-[#f4f5f7] overflow-hidden">
+      {/* Swiggy-inspired crisp white top header */}
+      <header className="h-16 shrink-0 bg-white border-b border-stone-200/80 px-4 md:px-6 flex items-center justify-between gap-3 z-20 shadow-[0_1px_12px_rgba(2,6,12,0.04)]">
+        <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
-            onClick={() => setTab('chat')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              tab === 'chat' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
+            onClick={() => setTab('home')}
+            className="flex items-center gap-2 shrink-0 cursor-pointer"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#fc8019] text-white flex items-center justify-center shadow-sm">
+              <UtensilsCrossed className="w-5 h-5" />
+            </div>
+            <span className="font-display font-extrabold text-lg tracking-tight text-[#02060c] hidden sm:inline">
+              Twiggy
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setProfileInitialTab('profile'); setProfileOpen(true); }}
+            className="flex items-center gap-1.5 text-left min-w-0 hover:opacity-80 cursor-pointer"
+          >
+            <MapPin className="w-4 h-4 text-[#fc8019] shrink-0" />
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-0.5">
+                <span className="text-xs font-extrabold text-[#02060c] border-b-2 border-[#02060c] pb-px">
+                  {user.city}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-[#fc8019]" />
+              </div>
+              <p className="text-[11px] text-[#686b78] truncate max-w-[160px] md:max-w-[240px]">
+                {user.address}
+              </p>
+            </div>
+          </button>
+        </div>
+
+        <nav className="flex items-center gap-1 sm:gap-5" aria-label="Primary">
+          <button
+            type="button"
+            onClick={() => setTab('home')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+              tab === 'home' ? 'text-[#fc8019]' : 'text-[#282c3f] hover:text-[#fc8019]'
             }`}
           >
-            <MessageSquareText className="w-3.5 h-3.5" />
-            Genie
+            <Home className="w-4 h-4" />
+            <span className="hidden md:inline">Home</span>
           </button>
           <button
             type="button"
-            onClick={() => setTab('explore')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              tab === 'explore' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
+            onClick={() => setTab('genie')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+              tab === 'genie' ? 'text-[#fc8019] bg-[#fff4ea]' : 'text-[#282c3f] hover:text-[#fc8019]'
             }`}
           >
-            <Compass className="w-3.5 h-3.5" />
-            Explore
+            <Sparkles className="w-4 h-4" />
+            <span>Genie</span>
           </button>
           <button
             type="button"
@@ -158,77 +177,87 @@ export default function App() {
               setTab('orders');
               api.listOrders().then((r) => setOrders(r.orders)).catch(() => {});
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              tab === 'orders' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
+            className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+              tab === 'orders' ? 'text-[#fc8019]' : 'text-[#282c3f] hover:text-[#fc8019]'
             }`}
           >
-            <ClipboardList className="w-3.5 h-3.5" />
-            Orders
+            <ClipboardList className="w-4 h-4" />
+            <span className="hidden md:inline">Orders</span>
             {activeOrdersCount > 0 && (
-              <span className="ml-0.5 w-4 h-4 rounded-full bg-[#f05323] text-white text-[10px] flex items-center justify-center">
+              <span className="w-4 h-4 rounded-full bg-[#fc8019] text-white text-[10px] font-bold flex items-center justify-center">
                 {activeOrdersCount}
               </span>
             )}
           </button>
-        </nav>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setMobileCartOpen((v) => !v)}
-            className="lg:hidden relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#fff2ec] text-[#f05323] text-xs font-semibold cursor-pointer"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            {cart?.item_count || 0}
-          </button>
           <button
             type="button"
             onClick={() => { setProfileInitialTab('profile'); setProfileOpen(true); }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-stone-200 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
-            title="Account, Security & MCP"
+            className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs sm:text-sm font-bold text-[#282c3f] hover:text-[#fc8019] cursor-pointer"
           >
-            <Settings className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">{user.name.split(' ')[0]} · Security & MCP</span>
+            <User className="w-4 h-4" />
+            <span className="hidden lg:inline">{user.name.split(' ')[0]}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileCartOpen((v) => !v)}
+            className="lg:hidden relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#1ba672] text-white text-xs font-bold cursor-pointer"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            {cartCount}
           </button>
           <button
             type="button"
             onClick={handleLogout}
-            aria-label="Log out"
-            className="p-1.5 rounded-xl text-stone-500 hover:bg-stone-100 hover:text-stone-800 cursor-pointer"
+            aria-label="Sign out"
+            className="p-1.5 rounded-xl text-[#686b78] hover:bg-stone-100 hover:text-[#02060c] cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>
-        </div>
+        </nav>
       </header>
 
       {/* Email verification nudge for unverified accounts */}
       {!user.email_verified && user.email && (
-        <div className="bg-orange-50 border-b border-orange-200 px-4 py-1.5 text-[11.5px] text-orange-950 flex items-center justify-between gap-2 z-10">
+        <div className="bg-[#fff4ea] border-b border-orange-200 px-4 py-1.5 text-[11.5px] text-[#282c3f] flex items-center justify-between gap-2 z-10">
           <span>
-            Email <strong>{user.email}</strong> is not verified yet. Verify to complete your account setup.
+            Please verify <strong>{user.email}</strong> to secure your account.
           </span>
           <button
             type="button"
             onClick={() => { setProfileInitialTab('profile'); setProfileOpen(true); }}
-            className="font-semibold text-[#d94316] hover:underline cursor-pointer shrink-0"
+            className="font-bold text-[#fc8019] hover:underline cursor-pointer shrink-0"
           >
-            Verify now →
+            Verify →
           </button>
         </div>
       )}
 
-      {/* Main split layout: workspace + live cart sidebar */}
       <div className="flex-1 flex min-h-0 relative">
         <main className="flex-1 min-w-0 h-full overflow-hidden">
-          {tab === 'chat' && (
+          {tab === 'home' && (
+            <MenuExplorer
+              user={user}
+              suggestions={suggestions}
+              onCartChange={async () => {
+                setCart(await api.getCart());
+              }}
+              onOpenGenie={(prompt) => {
+                if (prompt) setPendingGeniePrompt(prompt);
+                setTab('genie');
+              }}
+            />
+          )}
+
+          {tab === 'genie' && (
             <ChatPanel
               user={user}
-              engineLabel={engineLabel}
               suggestions={suggestions}
               messages={messages}
               setMessages={setMessages}
               conversationId={conversationId}
               setConversationId={setConversationId}
+              initialPrompt={pendingGeniePrompt}
+              onClearInitialPrompt={() => setPendingGeniePrompt(undefined)}
               onCartRefresh={async () => {
                 setCart(await api.getCart());
               }}
@@ -239,28 +268,14 @@ export default function App() {
             />
           )}
 
-          {tab === 'explore' && (
-            <MenuExplorer
-              user={user}
-              onCartChange={async () => {
-                setCart(await api.getCart());
-              }}
-            />
-          )}
-
           {tab === 'orders' && (
             <div className="h-full overflow-y-auto thin-scroll p-4 md:p-6">
               <div className="max-w-3xl mx-auto space-y-4">
-                <div>
-                  <h2 className="font-display font-bold text-xl text-stone-900">Your Orders</h2>
-                  <p className="text-xs text-stone-500">
-                    Live status updates push over SSE (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`).
-                  </p>
-                </div>
+                <h2 className="font-display font-extrabold text-2xl text-[#02060c]">Past Orders</h2>
                 {orders.length === 0 ? (
                   <div className="rounded-2xl bg-white border border-stone-200 p-10 text-center">
-                    <p className="text-sm font-semibold text-stone-700">No orders yet</p>
-                    <p className="text-xs text-stone-500 mt-1">Place your first order with Genie or from Explore.</p>
+                    <p className="text-sm font-bold text-[#02060c]">No orders yet</p>
+                    <p className="text-xs text-[#686b78] mt-1">Order from your favourite restaurants or ask Genie.</p>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -280,7 +295,7 @@ export default function App() {
           )}
         </main>
 
-        {/* Desktop live cart sidebar */}
+        {/* Desktop Cart Sidebar */}
         <div className="hidden lg:block w-[320px] shrink-0 h-full">
           <CartPanel
             cart={cart}
@@ -295,9 +310,9 @@ export default function App() {
           />
         </div>
 
-        {/* Mobile cart drawer */}
+        {/* Mobile Cart Drawer */}
         {mobileCartOpen && (
-          <div className="lg:hidden fixed inset-0 z-30 flex justify-end bg-black/35 backdrop-blur-xs" onClick={() => setMobileCartOpen(false)}>
+          <div className="lg:hidden fixed inset-0 z-30 flex justify-end bg-black/40 backdrop-blur-xs" onClick={() => setMobileCartOpen(false)}>
             <div className="w-[88vw] max-w-[340px] h-full bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
               <CartPanel
                 cart={cart}

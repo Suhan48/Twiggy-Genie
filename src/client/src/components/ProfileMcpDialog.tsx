@@ -22,7 +22,7 @@ import type {
 const ALLERGEN_OPTIONS = ['peanut', 'tree_nut', 'dairy', 'egg', 'shellfish', 'soy', 'gluten'];
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 
-type DialogTab = 'profile' | 'security' | 'inbox' | 'mcp';
+type DialogTab = 'profile' | 'security' | 'inbox' | 'apps';
 
 interface Props {
   open: boolean;
@@ -46,24 +46,20 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
-  // Verification OTP controls
   const [emailOtp, setEmailOtp] = useState('');
   const [emailOtpHint, setEmailOtpHint] = useState('');
   const [phoneOtp, setPhoneOtp] = useState('');
   const [phoneOtpHint, setPhoneOtpHint] = useState('');
 
-  // Security & Sessions state
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
 
-  // Simulated inbox
   const [inbox, setInbox] = useState<SimulatedInboxMessage[]>([]);
 
-  // MCP token issuer
-  const [tokenLabel, setTokenLabel] = useState('Claude Desktop');
-  const [mcpToken, setMcpToken] = useState('');
+  const [tokenLabel, setTokenLabel] = useState('Personal assistant');
+  const [accessKey, setAccessKey] = useState('');
   const [copied, setCopied] = useState('');
 
   useEffect(() => {
@@ -102,7 +98,6 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
     }
   }, [open, tab]);
 
-  // Fallback light-dismiss for browsers without <dialog closedby="any">
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg || 'closedBy' in HTMLDialogElement.prototype) return;
@@ -137,7 +132,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
         default_budget: budget,
       });
       onSaved(res.user);
-      setMsg('Profile saved! Guardrails now enforce these settings.');
+      setMsg('Preferences saved.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Save failed');
     } finally {
@@ -151,7 +146,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
     try {
       const res = await api.resendVerification();
       if (res.verification?.simulated_code) setEmailOtpHint(res.verification.simulated_code);
-      setMsg(res.verification ? 'Verification code sent (viewable in Messages tab).' : res.message || 'Verified.');
+      setMsg(res.verification ? 'Verification code sent (also shown in Messages).' : res.message || 'Verified.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not send code');
     }
@@ -165,7 +160,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
       onSaved(res.user);
       setEmailOtp('');
       setEmailOtpHint('');
-      setMsg('Email verified!');
+      setMsg('Email verified.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Invalid code');
     }
@@ -177,9 +172,9 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
     try {
       const res = await api.requestPhoneVerifyOtp(phone);
       if (res.verification?.simulated_code) setPhoneOtpHint(res.verification.simulated_code);
-      setMsg(`OTP sent to ${res.phone} (viewable in Messages tab).`);
+      setMsg(`OTP sent to ${res.phone} (also shown in Messages).`);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not send SMS OTP');
+      setErr(e instanceof Error ? e.message : 'Could not send OTP');
     }
   }
 
@@ -191,7 +186,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
       onSaved(res.user);
       setPhoneOtp('');
       setPhoneOtpHint('');
-      setMsg('Phone number verified!');
+      setMsg('Mobile number verified.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Invalid OTP');
     }
@@ -209,7 +204,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
       const s = await api.listSessions();
       setSessions(s.sessions);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Password change failed');
+      setErr(e instanceof Error ? e.message : 'Password update failed');
     }
   }
 
@@ -222,14 +217,14 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
 
   async function handleLogoutOthers() {
     const res = await api.logoutAll(true);
-    setMsg(`Revoked ${res.revoked} other session(s)/token(s).`);
+    setMsg(`Signed out ${res.revoked} other device(s).`);
     const s = await api.listSessions();
     setSessions(s.sessions);
   }
 
-  async function generateMcpToken() {
-    const res = await api.issueMcpToken(tokenLabel || 'mcp-client');
-    setMcpToken(res.token);
+  async function generateKey() {
+    const res = await api.issueMcpToken(tokenLabel || 'Connected app');
+    setAccessKey(res.token);
   }
 
   function copyText(label: string, value: string) {
@@ -238,65 +233,47 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
     setTimeout(() => setCopied(''), 1800);
   }
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3001';
-  const claudeSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        'twiggy-genie': {
-          url: `${origin}/mcp`,
-          headers: {
-            Authorization: `Bearer ${mcpToken || '<YOUR_TOKEN>'}`,
-          },
-        },
-      },
-    },
-    null,
-    2
-  );
-
   return (
     <dialog
       ref={dialogRef}
       {...({ closedby: 'any' } as Record<string, string>)}
       onClose={onClose}
       aria-labelledby="profile-dialog-title"
-      style={{ maxWidth: 'min(95vw, 680px)' }}
+      style={{ maxWidth: 'min(95vw, 640px)' }}
     >
       <div className="bg-white rounded-3xl shadow-2xl border border-stone-200 overflow-hidden max-h-[90vh] flex flex-col">
         <div className="px-6 py-4 border-b border-stone-200 flex items-center justify-between shrink-0">
           <div>
-            <div className="flex items-center gap-2">
-              <h1 id="profile-dialog-title" className="font-display font-bold text-lg text-stone-900">
-                Account, Security & MCP
-              </h1>
-            </div>
-            <p className="text-xs text-stone-500">Verification, session revocation, audit trail, messages & MCP tokens.</p>
+            <h1 id="profile-dialog-title" className="font-display font-extrabold text-lg text-[#02060c]">
+              My Account
+            </h1>
+            <p className="text-xs text-[#686b78]">Manage your preferences, address, verification, and devices.</p>
           </div>
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
-            aria-label="Close settings"
-            className="p-2 rounded-xl hover:bg-stone-100 text-stone-500 cursor-pointer"
+            aria-label="Close account"
+            className="p-2 rounded-xl hover:bg-stone-100 text-[#686b78] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-6 pt-3 flex gap-4 border-b border-stone-100 overflow-x-auto shrink-0">
+        <div className="px-6 pt-3 flex gap-5 border-b border-stone-100 overflow-x-auto shrink-0">
           {(
             [
-              ['profile', 'Profile & Verify', ShieldCheck],
-              ['security', 'Security & Sessions', Lock],
+              ['profile', 'Profile', ShieldCheck],
+              ['security', 'Security', Lock],
               ['inbox', 'Messages', Inbox],
-              ['mcp', 'MCP Connect', KeyRound],
+              ['apps', 'Linked Apps', KeyRound],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
               onClick={() => { setTab(id); setMsg(''); setErr(''); }}
-              className={`pb-2.5 text-xs font-semibold border-b-2 transition whitespace-nowrap inline-flex items-center gap-1 cursor-pointer ${
-                tab === id ? 'border-[#f05323] text-[#f05323]' : 'border-transparent text-stone-500 hover:text-stone-800'
+              className={`pb-2.5 text-xs font-bold border-b-2 transition whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === id ? 'border-[#fc8019] text-[#fc8019]' : 'border-transparent text-[#686b78] hover:text-[#02060c]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" /> {label}
@@ -307,7 +284,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
         <div className="p-6 overflow-y-auto thin-scroll flex-1 space-y-4">
           {msg && (
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs px-3.5 py-2 flex items-center gap-2">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> {msg}
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#1ba672]" /> {msg}
             </div>
           )}
           {err && (
@@ -316,14 +293,13 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
 
           {tab === 'profile' && (
             <div className="space-y-5">
-              {/* Verification cards */}
               <div className="grid sm:grid-cols-2 gap-3">
                 <div className="rounded-xl border border-stone-200 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-stone-800 truncate">{user.email || 'No email'}</span>
+                    <span className="text-xs font-bold text-[#02060c] truncate">{user.email || 'No email added'}</span>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        user.email_verified ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'
+                        user.email_verified ? 'bg-emerald-50 text-[#1ba672]' : 'bg-orange-50 text-[#fc8019]'
                       }`}
                     >
                       {user.email_verified ? 'Verified' : 'Unverified'}
@@ -338,11 +314,11 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                           placeholder="6-digit code"
                           className="flex-1 rounded-lg border border-stone-200 px-2 py-1 text-xs font-mono"
                         />
-                        <button type="button" onClick={confirmEmailCode} className="px-2.5 py-1 rounded-lg bg-[#f05323] text-white text-[11px] font-semibold cursor-pointer">
+                        <button type="button" onClick={confirmEmailCode} className="px-2.5 py-1 rounded-lg bg-[#fc8019] text-white text-[11px] font-bold cursor-pointer">
                           Verify
                         </button>
                       </div>
-                      <button type="button" onClick={sendEmailCode} className="text-[11px] text-[#f05323] font-semibold cursor-pointer">
+                      <button type="button" onClick={sendEmailCode} className="text-[11px] text-[#fc8019] font-bold cursor-pointer">
                         Send code {emailOtpHint ? `(${emailOtpHint})` : ''}
                       </button>
                     </div>
@@ -351,10 +327,10 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
 
                 <div className="rounded-xl border border-stone-200 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-stone-800 truncate">{user.phone || 'No phone linked'}</span>
+                    <span className="text-xs font-bold text-[#02060c] truncate">{user.phone || 'No mobile added'}</span>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        user.phone_verified ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-100 text-stone-600'
+                        user.phone_verified ? 'bg-emerald-50 text-[#1ba672]' : 'bg-stone-100 text-[#686b78]'
                       }`}
                     >
                       {user.phone_verified ? 'Verified' : 'Unverified'}
@@ -366,14 +342,14 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                         <input
                           value={phoneOtp}
                           onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          placeholder="SMS OTP"
+                          placeholder="6-digit OTP"
                           className="flex-1 rounded-lg border border-stone-200 px-2 py-1 text-xs font-mono"
                         />
-                        <button type="button" onClick={confirmPhoneCode} disabled={!phone} className="px-2.5 py-1 rounded-lg bg-[#f05323] disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer">
+                        <button type="button" onClick={confirmPhoneCode} disabled={!phone} className="px-2.5 py-1 rounded-lg bg-[#fc8019] disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer">
                           Verify
                         </button>
                       </div>
-                      <button type="button" onClick={sendPhoneCode} disabled={!phone} className="text-[11px] text-[#f05323] disabled:opacity-40 font-semibold cursor-pointer">
+                      <button type="button" onClick={sendPhoneCode} disabled={!phone} className="text-[11px] text-[#fc8019] disabled:opacity-40 font-bold cursor-pointer">
                         Send OTP {phoneOtpHint ? `(${phoneOtpHint})` : ''}
                       </button>
                     </div>
@@ -384,44 +360,44 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
               <form onSubmit={saveProfile} className="space-y-4">
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Name</label>
+                    <label className="block text-xs font-semibold text-[#686b78] mb-1">Name</label>
                     <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Mobile (+91)</label>
+                    <label className="block text-xs font-semibold text-[#686b78] mb-1">Mobile (+91)</label>
                     <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="9876543210" className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" />
                   </div>
                 </div>
 
                 <div className="grid sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">City</label>
+                    <label className="block text-xs font-semibold text-[#686b78] mb-1">City</label>
                     <select value={city} onChange={(e) => setCity(e.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm bg-white">
                       {CITIES.map((c) => <option key={c}>{c}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Dietary rule</label>
+                    <label className="block text-xs font-semibold text-[#686b78] mb-1">Food preference</label>
                     <select value={diet} onChange={(e) => setDiet(e.target.value as DietType)} className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm bg-white">
-                      <option value="veg">Vegetarian</option>
-                      <option value="jain">Jain-friendly</option>
+                      <option value="veg">Pure Veg</option>
+                      <option value="jain">Jain</option>
                       <option value="eggetarian">Eggetarian</option>
                       <option value="nonveg">Non-veg</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Default budget (₹)</label>
+                    <label className="block text-xs font-semibold text-[#686b78] mb-1">Meal budget (₹)</label>
                     <input type="number" min={100} max={20000} value={budget} onChange={(e) => setBudget(Number(e.target.value) || 500)} className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Delivery address</label>
+                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Delivery address</label>
                   <input value={address} onChange={(e) => setAddress(e.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">Hard-blocked allergens</label>
+                  <label className="block text-xs font-semibold text-[#686b78] mb-1.5">Allergies to avoid</label>
                   <div className="flex flex-wrap gap-1.5">
                     {ALLERGEN_OPTIONS.map((a) => {
                       const active = allergens.includes(a);
@@ -430,8 +406,8 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                           key={a}
                           type="button"
                           onClick={() => setAllergens((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]))}
-                          className={`px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer ${
-                            active ? 'bg-rose-50 border-rose-300 text-rose-700' : 'bg-stone-50 border-stone-200 text-stone-600'
+                          className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                            active ? 'bg-rose-50 border-rose-300 text-rose-700' : 'bg-stone-50 border-stone-200 text-[#686b78]'
                           }`}
                         >
                           {active ? '✕ ' : '+ '}{a.replace('_', ' ')}
@@ -441,9 +417,9 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2">
-                  <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-[#f05323] hover:bg-[#d94316] text-white text-xs font-semibold cursor-pointer">
-                    {saving ? 'Saving…' : 'Save profile'}
+                <div className="flex justify-end">
+                  <button type="submit" disabled={saving} className="px-5 py-2.5 rounded-xl bg-[#fc8019] hover:bg-[#e56f0f] text-white text-xs font-bold cursor-pointer">
+                    {saving ? 'Saving…' : 'Save changes'}
                   </button>
                 </div>
               </form>
@@ -452,12 +428,11 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
 
           {tab === 'security' && (
             <div className="space-y-5 text-xs">
-              {/* Active sessions & MCP tokens */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-semibold text-stone-900">Active sessions & MCP tokens ({sessions.length})</h2>
-                  <button type="button" onClick={handleLogoutOthers} className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer">
-                    Revoke all other devices
+                  <h2 className="font-bold text-[#02060c]">Signed-in devices ({sessions.length})</h2>
+                  <button type="button" onClick={handleLogoutOthers} className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer">
+                    Sign out other devices
                   </button>
                 </div>
                 <div className="space-y-2">
@@ -465,12 +440,11 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                     <div key={s.id} className="rounded-xl border border-stone-200 p-3 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-stone-900">{s.label}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[10px] font-mono uppercase">{s.scope}</span>
-                          {s.is_current && <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">This device</span>}
+                          <span className="font-bold text-[#02060c]">{s.label}</span>
+                          {s.is_current && <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-[#1ba672] text-[10px] font-bold">This device</span>}
                         </div>
-                        <p className="text-[10.5px] text-stone-500 truncate mt-0.5">
-                          IP: {s.ip_address || 'local'} · Expires {new Date(s.expires_at).toLocaleDateString()}
+                        <p className="text-[10.5px] text-[#686b78] truncate mt-0.5">
+                          Expires {new Date(s.expires_at).toLocaleDateString()}
                         </p>
                       </div>
                       {!s.is_current && (
@@ -478,7 +452,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                           type="button"
                           onClick={() => handleRevoke(s.id)}
                           className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="Revoke token"
+                          title="Remove device"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -488,10 +462,9 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                 </div>
               </div>
 
-              {/* Change Password */}
               <form onSubmit={handleChangePassword} className="rounded-xl border border-stone-200 p-3.5 space-y-2.5">
-                <h2 className="font-semibold text-stone-900">
-                  {user.has_password ? 'Change password' : 'Set account password'}
+                <h2 className="font-bold text-[#02060c]">
+                  {user.has_password ? 'Change password' : 'Set a password'}
                 </h2>
                 <div className={`grid gap-2 ${user.has_password ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
                   {user.has_password && (
@@ -514,31 +487,23 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                     className="rounded-lg border border-stone-200 px-3 py-2 text-xs"
                   />
                 </div>
-                <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-stone-900 text-white text-[11px] font-semibold cursor-pointer">
-                  {user.has_password ? 'Update password & revoke others' : 'Set password'}
+                <button type="submit" className="px-4 py-2 rounded-lg bg-[#02060c] text-white text-[11px] font-bold cursor-pointer">
+                  {user.has_password ? 'Update password' : 'Save password'}
                 </button>
               </form>
 
-              {/* Audit trail */}
               <div className="space-y-2">
-                <h2 className="font-semibold text-stone-900">Security audit log</h2>
-                <div className="rounded-xl border border-stone-200 divide-y divide-stone-100 max-h-48 overflow-y-auto thin-scroll">
+                <h2 className="font-bold text-[#02060c]">Recent account activity</h2>
+                <div className="rounded-xl border border-stone-200 divide-y divide-stone-100 max-h-44 overflow-y-auto thin-scroll">
                   {auditLogs.length === 0 ? (
-                    <p className="p-3 text-stone-500">No security events logged yet.</p>
+                    <p className="p-3 text-[#686b78]">No recent activity.</p>
                   ) : (
                     auditLogs.map((l) => (
                       <div key={l.id} className="px-3 py-2 flex items-center justify-between gap-2">
-                        <div>
-                          <span
-                            className={`font-mono text-[10.5px] font-bold ${
-                              l.severity === 'critical' ? 'text-rose-700' : l.severity === 'warn' ? 'text-amber-700' : 'text-stone-800'
-                            }`}
-                          >
-                            {l.event}
-                          </span>
-                          <span className="text-[10px] text-stone-400 ml-2">{l.ip_address || 'local'}</span>
-                        </div>
-                        <span className="text-[10px] text-stone-400 shrink-0">{new Date(l.created_at).toLocaleString()}</span>
+                        <span className="font-semibold text-[#282c3f]">
+                          {l.event.toLowerCase().replace(/_/g, ' ')}
+                        </span>
+                        <span className="text-[10px] text-[#686b78] shrink-0">{new Date(l.created_at).toLocaleString()}</span>
                       </div>
                     ))
                   )}
@@ -550,71 +515,48 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
           {tab === 'inbox' && (
             <div className="space-y-3 text-xs">
               {inbox.length === 0 ? (
-                <p className="text-center py-6 text-stone-500">No verification messages yet for your account.</p>
+                <p className="text-center py-6 text-[#686b78]">No messages yet.</p>
               ) : (
                 inbox.map((m) => (
                   <div key={m.id} className="rounded-xl border border-stone-200 p-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-stone-900">{m.subject}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[9.5px] font-bold uppercase">
+                      <span className="font-bold text-[#02060c]">{m.subject}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-stone-100 text-[#686b78] text-[9.5px] font-bold uppercase">
                         {m.channel}
                       </span>
                     </div>
-                    <p className="text-[11px] text-stone-500">To: {m.target}</p>
-                    <p className="text-xs text-stone-700 pt-1">{m.body}</p>
+                    <p className="text-[11px] text-[#686b78]">To: {m.target}</p>
+                    <p className="text-xs text-[#282c3f] pt-1">{m.body}</p>
                   </div>
                 ))
               )}
             </div>
           )}
 
-          {tab === 'mcp' && (
+          {tab === 'apps' && (
             <div className="space-y-4 text-xs">
-              <p className="text-stone-600 leading-relaxed">
-                Issue a dedicated, revocable 30-day Bearer token for Claude Desktop, Cursor, or MCP Inspector. You can inspect or revoke tokens anytime under <strong>Security & Sessions</strong>.
+              <p className="text-[#686b78] leading-relaxed">
+                Generate a personal access key to order from Twiggy using an external assistant. You can revoke any key anytime under <strong>Security</strong>.
               </p>
-              <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-stone-500 font-semibold">MCP endpoint (Bearer required)</p>
-                  <code className="text-stone-900 font-mono">{origin}/mcp</code>
-                </div>
-                <button type="button" onClick={() => copyText('url', `${origin}/mcp`)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-stone-200 cursor-pointer">
-                  {copied === 'url' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} Copy
-                </button>
-              </div>
-
               <div className="flex gap-2">
                 <input
                   value={tokenLabel}
                   onChange={(e) => setTokenLabel(e.target.value)}
-                  placeholder="Token label (e.g. Claude Desktop)"
+                  placeholder="App name"
                   className="flex-1 rounded-xl border border-stone-200 px-3 py-2 text-xs"
                 />
-                <button type="button" onClick={generateMcpToken} className="px-4 py-2 rounded-xl bg-[#f05323] text-white font-semibold cursor-pointer">
-                  Generate token
+                <button type="button" onClick={generateKey} className="px-4 py-2 rounded-xl bg-[#fc8019] text-white font-bold cursor-pointer">
+                  Create key
                 </button>
               </div>
-
-              {mcpToken && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 flex items-center justify-between gap-2">
-                  <code className="font-mono text-[11px] text-emerald-900 break-all">{mcpToken}</code>
-                  <button type="button" onClick={() => copyText('tok', mcpToken)} className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-emerald-200 cursor-pointer">
-                    {copied === 'tok' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />} Copy
+              {accessKey && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 flex items-center justify-between gap-2">
+                  <code className="font-mono text-[11px] text-emerald-900 break-all">{accessKey}</code>
+                  <button type="button" onClick={() => copyText('key', accessKey)} className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 font-semibold cursor-pointer">
+                    {copied === 'key' ? <Check className="w-3 h-3 text-[#1ba672]" /> : <Copy className="w-3 h-3" />} Copy
                   </button>
                 </div>
               )}
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="font-semibold text-stone-700">MCP client config JSON</span>
-                  <button type="button" onClick={() => copyText('cfg', claudeSnippet)} className="inline-flex items-center gap-1 text-stone-600 hover:text-stone-900 cursor-pointer">
-                    {copied === 'cfg' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />} Copy JSON
-                  </button>
-                </div>
-                <pre className="rounded-xl bg-stone-900 text-stone-100 p-3 text-[11px] font-mono overflow-x-auto">
-                  {claudeSnippet}
-                </pre>
-              </div>
             </div>
           )}
         </div>
