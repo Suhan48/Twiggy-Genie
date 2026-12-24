@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.env
+data/twiggy.db
+data/twiggy.db-shm
+data/twiggy.db-wal
+data/twiggy_genie_v1.zip
+*.zip
+evals/latest-report.json

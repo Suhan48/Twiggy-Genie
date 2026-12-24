@@ -1093,9 +1093,11 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
         })
         .parse(req.body);
 
-      const baseUrl =
-        options.selfBaseUrl ||
-        `http://127.0.0.1:${CONFIG.PORT}`;
+      // Resolve the public origin: on serverless hosts (Vercel) there is no localhost listener,
+      // so the agent must call its own MCP endpoint via the forwarded request host.
+      const fwdProto = (Array.isArray(req.headers['x-forwarded-proto']) ? req.headers['x-forwarded-proto'][0] : req.headers['x-forwarded-proto']) || 'https';
+      const fwdHost = Array.isArray(req.headers['x-forwarded-host']) ? req.headers['x-forwarded-host'][0] : req.headers['x-forwarded-host'] || req.headers.host;
+      const baseUrl = options.selfBaseUrl || (fwdHost ? `${fwdProto}://${fwdHost}` : `http://127.0.0.1:${CONFIG.PORT}`);
 
       if (!body.stream) {
         const result = await runGenieAgent({
@@ -1140,13 +1142,16 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
   });
 
   // --- M3: Remote Streamable HTTP MCP Endpoint ---
-  app.all('/mcp', (req, res) => {
-    handleMcpRequest(req, res).catch((err) => {
-      if (!res.headersSent) {
-        res.status(500).json({ error: err instanceof Error ? err.message : 'MCP error' });
+  const mountMcp = (mcpReq: Request, mcpRes: Response) => {
+    handleMcpRequest(mcpReq, mcpRes).catch((err) => {
+      if (!mcpRes.headersSent) {
+        mcpRes.status(500).json({ error: err instanceof Error ? err.message : 'MCP error' });
       }
     });
-  });
+  };
+  app.all('/mcp', mountMcp);
+  // Serverless alias: platforms like Vercel route rewrites for "/mcp" onto the /api/* function path.
+  app.all('/api/mcp', mountMcp);
 
   // --- Static built SPA (for production single-service deploy) ---
   const clientDist = path.resolve(process.cwd(), 'dist', 'client');
