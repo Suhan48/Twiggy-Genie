@@ -162,8 +162,20 @@ export const api = {
     }),
 
   updateProfile: (
-    patch: Partial<Pick<UserProfile, 'name' | 'phone' | 'diet' | 'allergens' | 'city' | 'address' | 'default_budget'>>
+    patch: Partial<
+      Pick<UserProfile, 'name' | 'phone' | 'diet' | 'allergens' | 'city' | 'address' | 'lat' | 'lng' | 'default_budget'>
+    >
   ) => request<{ user: UserProfile }>('/api/profile', { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  reverseGeocode: (lat: number, lng: number) =>
+    request<{ lat: number; lng: number; address: string; display_name: string; city: string; source: string }>(
+      `/api/geo/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`
+    ),
+
+  searchAddress: (q: string) =>
+    request<{ results: Array<{ address: string; lat: number; lng: number; city: string }> }>(
+      `/api/geo/search?q=${encodeURIComponent(q)}`
+    ),
 
   searchRestaurants: (params: Record<string, string | number | boolean | undefined>) => {
     const sp = new URLSearchParams();

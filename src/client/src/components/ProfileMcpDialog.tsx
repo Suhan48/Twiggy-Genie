@@ -6,11 +6,13 @@ import {
   Inbox,
   KeyRound,
   Lock,
+  MapPin,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { AddressMapPicker } from './AddressMapPicker';
 import type {
   AuditLogEntry,
   DietType,
@@ -22,7 +24,7 @@ import type {
 const ALLERGEN_OPTIONS = ['peanut', 'tree_nut', 'dairy', 'egg', 'shellfish', 'soy', 'gluten'];
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 
-type DialogTab = 'profile' | 'security' | 'inbox' | 'apps';
+type DialogTab = 'profile' | 'address' | 'security' | 'inbox' | 'apps';
 
 interface Props {
   open: boolean;
@@ -41,6 +43,8 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
   const [allergens, setAllergens] = useState<string[]>(user.allergens);
   const [city, setCity] = useState(user.city);
   const [address, setAddress] = useState(user.address);
+  const [lat, setLat] = useState(user.lat);
+  const [lng, setLng] = useState(user.lng);
   const [budget, setBudget] = useState(user.default_budget);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
@@ -69,6 +73,8 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
     setAllergens(user.allergens);
     setCity(user.city);
     setAddress(user.address);
+    setLat(user.lat);
+    setLng(user.lng);
     setBudget(user.default_budget);
   }, [user]);
 
@@ -129,6 +135,8 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
         allergens,
         city,
         address,
+        lat,
+        lng,
         default_budget: budget,
       });
       onSaved(res.user);
@@ -263,6 +271,7 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
           {(
             [
               ['profile', 'Profile', ShieldCheck],
+              ['address', 'Address & Map', MapPin],
               ['security', 'Security', Lock],
               ['inbox', 'Messages', Inbox],
               ['apps', 'Linked Apps', KeyRound],
@@ -392,7 +401,16 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#686b78] mb-1">Delivery address</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-[#686b78]">Delivery address</label>
+                    <button
+                      type="button"
+                      onClick={() => setTab('address')}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4542d] hover:underline cursor-pointer"
+                    >
+                      <MapPin className="w-3 h-3" /> Pick on live map
+                    </button>
+                  </div>
                   <input value={address} onChange={(e) => setAddress(e.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" />
                 </div>
 
@@ -423,6 +441,46 @@ export function ProfileMcpDialog({ open, initialTab = 'profile', user, onClose, 
                   </button>
                 </div>
               </form>
+            </div>
+          )}
+
+          {tab === 'address' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[#686b78]">
+                Set your exact delivery address manually, search a street/pincode, or pin your live GPS location on the map.
+              </p>
+              <AddressMapPicker
+                address={address}
+                city={city}
+                lat={lat}
+                lng={lng}
+                saving={saving}
+                onChange={(next) => {
+                  setAddress(next.address);
+                  setCity(next.city);
+                  setLat(next.lat);
+                  setLng(next.lng);
+                }}
+                onSave={async (next) => {
+                  setSaving(true);
+                  setMsg('');
+                  setErr('');
+                  try {
+                    const res = await api.updateProfile({
+                      address: next.address,
+                      city: next.city,
+                      lat: next.lat,
+                      lng: next.lng,
+                    });
+                    onSaved(res.user);
+                    setMsg('Delivery location saved — distances & ETAs updated!');
+                  } catch (e) {
+                    setErr(e instanceof Error ? e.message : 'Could not save location');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
             </div>
           )}
 

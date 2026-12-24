@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
 import { z } from 'zod';
-import { CONFIG } from './config.js';
+import { CONFIG, CITIES } from './config.js';
 import { dispatchEmailVerification, dispatchSmsOtp, fetchLiveCityWeather } from './delivery.js';
 import { getDb } from './db.js';
 import { seedDatabase } from './seed.js';
@@ -53,6 +53,7 @@ import {
   getMenu,
   getSmartSuggestions,
   getUserOrderMemory,
+  haversineKm,
   listOrders,
   loadGroupIntoHostCart,
   orderEvents,
@@ -177,6 +178,115 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
 
   app.get('/api/meta/cities', (_req, res) => {
     res.json({ cities: getCitiesMeta() });
+  });
+
+  // --- Geocoding & Live Map Location proxy (keeps strict CSP connect-src 'self') ---
+  function findNearestTwiggyCity(lat: number, lng: number): string {
+    let best = 'Bengaluru';
+    let bestDist = Infinity;
+    for (const c of Object.values(CITIES)) {
+      const d = haversineKm(lat, lng, c.lat, c.lng);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c.name;
+      }
+    }
+    return best;
+  }
+
+  app.get('/api/geo/reverse', requireAuth, async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      res.status(400).json({ error: 'INVALID_COORDS', message: 'Valid lat and lng query parameters are required.' });
+      return;
+    }
+    const nearestCity = findNearestTwiggyCity(lat, lng);
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`;
+      const resp = await fetch(url, {
+        headers: {
+          'User-Agent': 'TwiggyGenie/1.0 (food-delivery-demo)',
+          'Accept-Language': 'en',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          display_name?: string;
+          address?: Record<string, string>;
+        };
+        const a = data.address || {};
+        const shortParts = [
+          a.house_number,
+          a.road || a.pedestrian || a.neighbourhood,
+          a.suburb || a.city_district || a.residential,
+          a.city || a.town || a.village || a.state_district,
+          a.postcode,
+        ].filter(Boolean);
+        const formatted = shortParts.length > 0 ? shortParts.join(', ') : data.display_name || '';
+        res.json({
+          lat,
+          lng,
+          address: formatted || `Pinned location (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+          display_name: data.display_name || formatted,
+          city: nearestCity,
+          source: 'nominatim',
+        });
+        return;
+      }
+    } catch {
+      // Fallback cleanly to coordinates
+    }
+    res.json({
+      lat,
+      lng,
+      address: `Pinned location near ${nearestCity} (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+      display_name: `${lat.toFixed(5)}, ${lng.toFixed(5)} (${nearestCity})`,
+      city: nearestCity,
+      source: 'fallback',
+    });
+  });
+
+  app.get('/api/geo/search', requireAuth, async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length < 2) {
+      res.json({ results: [] });
+      return;
+    }
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=in&limit=6&addressdetails=1&q=${encodeURIComponent(q)}`;
+      const resp = await fetch(url, {
+        headers: {
+          'User-Agent': 'TwiggyGenie/1.0 (food-delivery-demo)',
+          'Accept-Language': 'en',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!resp.ok) {
+        res.json({ results: [] });
+        return;
+      }
+      const rows = (await resp.json()) as Array<{
+        display_name: string;
+        lat: string;
+        lon: string;
+      }>;
+      res.json({
+        results: rows.map((r) => {
+          const lat = Number(r.lat);
+          const lng = Number(r.lon);
+          return {
+            address: r.display_name,
+            lat,
+            lng,
+            city: findNearestTwiggyCity(lat, lng),
+          };
+        }),
+      });
+    } catch {
+      res.json({ results: [] });
+    }
   });
 
   // --- REQUIRED CONTRACT: Eval Token Endpoint ---
@@ -638,11 +748,15 @@ export function createApp(options: { selfBaseUrl?: string } = {}) {
         cuisine: typeof q.cuisine === 'string' ? q.cuisine : undefined,
         veg_only: q.veg_only === 'true',
         jain_only: q.jain_only === 'true',
+        nonveg_only: q.nonveg_only === 'true',
+        egg_only: q.egg_only === 'true',
         max_price: q.max_price ? Number(q.max_price) : undefined,
         min_rating: q.min_rating ? Number(q.min_rating) : undefined,
         max_eta_minutes: q.max_eta_minutes ? Number(q.max_eta_minutes) : undefined,
         min_spice: q.min_spice !== undefined && q.min_spice !== '' ? Number(q.min_spice) : undefined,
         max_spice: q.max_spice !== undefined && q.max_spice !== '' ? Number(q.max_spice) : undefined,
+        price_band: q.price_band ? Number(q.price_band) : undefined,
+        late_night: q.late_night === 'true',
         exclude_allergens:
           typeof q.exclude_allergens === 'string' && q.exclude_allergens
             ? q.exclude_allergens.split(',')

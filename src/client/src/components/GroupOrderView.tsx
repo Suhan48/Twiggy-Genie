@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Plus, ShieldCheck, Users, X } from 'lucide-react';
 import { api, subscribeGroupStream } from '../api';
+import { getDishPhoto } from '../foodPhotos';
 import type { Dish, GroupOrder, Restaurant, UserProfile } from '../types';
 
 interface ModalProps {
@@ -256,15 +257,20 @@ export function GroupJoinPage({ code, onExit }: { code: string; onExit: () => vo
         {dishes.length > 0 ? (
           <div className="grid sm:grid-cols-2 gap-3">
             {dishes.map((d) => (
-              <div key={d.id} className="rounded-2xl bg-white border border-stone-200 p-3.5 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-semibold text-stone-900">{d.name}</p>
+              <div key={d.id} className="rounded-2xl bg-white border border-stone-200 p-3 flex items-center gap-3">
+                <img
+                  src={getDishPhoto(d.name, group?.title)}
+                  alt={d.name}
+                  className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#e4ded2]"
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-stone-900 truncate">{d.name}</p>
                   <p className="text-xs text-stone-500">₹{d.price} · spice {d.spice_level}/5</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => pickDish(d)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#efeae0] text-[#c4542d] hover:bg-[#c4542d] hover:text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#efeae0] text-[#c4542d] hover:bg-[#c4542d] hover:text-white text-xs font-semibold cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add
                 </button>
@@ -274,17 +280,25 @@ export function GroupJoinPage({ code, onExit }: { code: string; onExit: () => vo
         ) : (
           <div className="grid sm:grid-cols-2 gap-3">
             {restaurants.map((r) => (
-              <div key={r.id} className="rounded-2xl bg-white border border-stone-200 p-4 space-y-2">
-                <p className="font-bold text-sm">{r.name}</p>
-                <p className="text-xs text-stone-500">{r.cuisine} · ★{r.rating}</p>
-                <div className="space-y-1.5 pt-1">
+              <div key={r.id} className="rounded-2xl bg-white border border-stone-200 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="font-bold text-sm">{r.name}</p>
+                  <span className="text-xs text-stone-500">★{r.rating}</span>
+                </div>
+                <p className="text-xs text-stone-500">{r.cuisine}</p>
+                <div className="space-y-2 pt-1">
                   {(r.matching_dishes || []).slice(0, 3).map((d) => (
-                    <div key={d.id} className="flex items-center justify-between text-xs">
-                      <span className="truncate">{d.name} (₹{d.price})</span>
+                    <div key={d.id} className="flex items-center gap-2 text-xs">
+                      <img
+                        src={getDishPhoto(d.name, r.cuisine)}
+                        alt={d.name}
+                        className="w-9 h-9 rounded-lg object-cover shrink-0 border border-[#e4ded2]"
+                      />
+                      <span className="truncate flex-1">{d.name} (₹{d.price})</span>
                       <button
                         type="button"
                         onClick={() => pickDish(d)}
-                        className="shrink-0 ml-2 px-2 py-1 rounded-lg bg-[#efeae0] text-[#c4542d] font-semibold cursor-pointer"
+                        className="shrink-0 px-2.5 py-1 rounded-lg bg-[#efeae0] text-[#c4542d] hover:bg-[#c4542d] hover:text-white font-semibold cursor-pointer"
                       >
                         + Add
                       </button>

@@ -2,11 +2,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
-dotenv.config();
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // In dev (tsx), __dirname is src/server; in prod (dist), __dirname is dist/server.
 export const PROJECT_ROOT = path.resolve(__dirname, '../..');
+
+dotenv.config({ path: path.join(PROJECT_ROOT, '.env') });
 
 export const CONFIG = {
   NODE_ENV: process.env.NODE_ENV || 'development',
@@ -43,13 +43,14 @@ export const CONFIG = {
   DELIVERY_FEE: 29,
   FREE_DELIVERY_ABOVE: 399,
   TAX_RATE: 0.05,
+  LLM_PROVIDER: (process.env.LLM_PROVIDER || '').trim().toLowerCase(),
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
-  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
   OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
   OPENAI_BASE_URL: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
   OPENAI_MODEL: process.env.OPENAI_MODEL || 'gpt-4o-mini',
   GROQ_API_KEY: process.env.GROQ_API_KEY || '',
-  GROQ_MODEL: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+  GROQ_MODEL: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
   OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY || '',
   OPENROUTER_MODEL: process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
 };

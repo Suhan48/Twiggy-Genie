@@ -251,11 +251,16 @@ export interface SearchFilters {
   diet?: DietType;
   veg_only?: boolean;
   jain_only?: boolean;
+  nonveg_only?: boolean;
+  egg_only?: boolean;
+  veg_type?: 'veg' | 'egg' | 'nonveg';
   max_price?: number;
   min_rating?: number;
   max_eta_minutes?: number;
   min_spice?: number;
   max_spice?: number;
+  price_band?: number;
+  late_night?: boolean;
   exclude_allergens?: string[];
   include_closed?: boolean;
   open_only?: boolean;
@@ -281,6 +286,13 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
     sql += ` AND rating >= ?`;
     params.push(filters.min_rating);
   }
+  if (typeof filters.price_band === 'number' && Number.isFinite(filters.price_band)) {
+    sql += ` AND price_band = ?`;
+    params.push(filters.price_band);
+  }
+  if (filters.late_night) {
+    sql += ` AND open_hours = '18:00-02:00'`;
+  }
 
   const rows = db.prepare(sql).all(...params) as unknown as RawRestaurantRow[];
   if (rows.length === 0) return [];
@@ -298,7 +310,7 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
     dishesByRest.set(d.restaurant_id, arr);
   }
 
-  const effectiveDiet: DietType = filters.jain_only
+  let effectiveDiet: DietType = filters.jain_only
     ? 'jain'
     : filters.veg_only
       ? user.diet === 'jain'
@@ -311,8 +323,42 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
     ...user.allergens,
     ...(filters.exclude_allergens || []),
   ]);
-  const q = filters.query?.trim().toLowerCase() || '';
-  const qTokens = q ? q.split(/\s+/).filter((t) => t.length > 1) : [];
+
+  let rawQ = filters.query?.trim().toLowerCase() || '';
+  let requestedVegType: 'veg' | 'egg' | 'nonveg' | undefined =
+    filters.veg_type ||
+    (filters.nonveg_only ? 'nonveg' : filters.egg_only ? 'egg' : undefined);
+
+  // Gracefully understand diet modifiers passed inside free-text query (e.g. "non veg items", "veg food", "jain dishes")
+  if (!requestedVegType && /\bnon[\s-]?veg(?:etarian)?\b/.test(rawQ)) {
+    requestedVegType = 'nonveg';
+    rawQ = rawQ.replace(/\bnon[\s-]?veg(?:etarian)?\b/g, ' ');
+  } else {
+    if (/\bjain\b/.test(rawQ)) {
+      effectiveDiet = 'jain';
+      rawQ = rawQ.replace(/\bjain\b/g, ' ');
+    }
+    if (/\bvegetarian\b/.test(rawQ)) {
+      if (effectiveDiet !== 'jain') effectiveDiet = 'veg';
+      requestedVegType = requestedVegType || 'veg';
+      rawQ = rawQ.replace(/\bvegetarian\b/g, ' ');
+    }
+    // Only strip standalone "veg" when it's not part of a dish name like "veg biryani" or "veg manchurian"
+    if (/^\s*veg(?:\s+(?:item|items|dish|dishes|food|meal|meals|option|options))?\s*$/.test(rawQ)) {
+      if (effectiveDiet !== 'jain') effectiveDiet = 'veg';
+      requestedVegType = requestedVegType || 'veg';
+      rawQ = '';
+    }
+  }
+  // Remove filler words when parsing multi-word queries so "chicken biryani and butter chicken" or "masala dosa and idli sambar" work
+  const STOP_WORDS = new Set(['and', 'or', 'with', 'plus', 'also', 'two', 'three', '2', '3', 'item', 'items', 'dish', 'dishes', 'food', 'foods', 'meal', 'meals', 'option', 'options', 'please', 'pls', 'some', 'any', 'good', 'best', 'spicy', 'mild', 'light', 'same', 'time', 'different']);
+  const q = rawQ.replace(/[,+&]/g, ' ').replace(/\s+/g, ' ').trim();
+  const qTokens = q
+    ? q
+        .split(/\s+/)
+        .filter((t) => t.length > 1 && !STOP_WORDS.has(t))
+    : [];
+  const hasMeaningfulQuery = qTokens.length > 0;
 
   const results: RestaurantDTO[] = [];
 
@@ -326,7 +372,7 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
     const travelMinutes = estimateTravelMinutes(distanceKm);
 
     const restMatchesQuery =
-      !q ||
+      !hasMeaningfulQuery ||
       r.name.toLowerCase().includes(q) ||
       r.cuisine.toLowerCase().includes(q) ||
       r.id.toLowerCase() === q;
@@ -336,6 +382,7 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
       const allergens = effectiveDishAllergens({ ...d, allergens: d.allergens });
       const dietOk = checkDietCompatibility(effectiveDiet, { ...d, allergens });
       if (!dietOk.ok) continue;
+      if (requestedVegType && d.veg_type !== requestedVegType) continue;
       const allergenOk = checkAllergenSafety(effectiveAllergens, { ...d, allergens });
       if (!allergenOk.ok) continue;
       if (typeof filters.max_price === 'number' && d.price > filters.max_price) continue;
@@ -344,10 +391,13 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
       const eta = d.prep_minutes + travelMinutes;
       if (typeof filters.max_eta_minutes === 'number' && eta > filters.max_eta_minutes) continue;
 
-      if (q && !restMatchesQuery) {
+      if (hasMeaningfulQuery && !restMatchesQuery) {
         const dName = d.name.toLowerCase();
-        const hit = dName.includes(q) || qTokens.every((t) => dName.includes(t) || r.cuisine.toLowerCase().includes(t));
-        if (!hit) continue;
+        const cuisineLow = r.cuisine.toLowerCase();
+        // Match full phrase, all tokens, or (for multi-dish queries) any meaningful token
+        const allHit = dName.includes(q) || qTokens.every((t) => dName.includes(t) || cuisineLow.includes(t));
+        const anyHit = qTokens.length >= 2 && qTokens.some((t) => dName.includes(t));
+        if (!allHit && !anyHit) continue;
       }
 
       matchingDishes.push(formatDish(d, travelMinutes, user));
@@ -355,7 +405,8 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
 
     // If strict dish-level filters are provided, require at least one matching safe dish
     const hasDishFilter = Boolean(
-      q ||
+      hasMeaningfulQuery ||
+        requestedVegType ||
         typeof filters.max_price === 'number' ||
         typeof filters.min_spice === 'number' ||
         typeof filters.max_spice === 'number' ||
@@ -373,10 +424,19 @@ export function searchRestaurants(user: UserProfile, filters: SearchFilters = {}
       continue;
     }
 
-    // Sort matching dishes by rating desc, price asc
-    matchingDishes.sort((a, b) => b.rating - a.rating || a.price - b.price);
+    // Sort matching dishes: multi-token matches first, then rating desc, price asc
+    matchingDishes.sort((a, b) => {
+      if (hasMeaningfulQuery) {
+        const aName = a.name.toLowerCase();
+        const bName = b.name.toLowerCase();
+        const aScore = (aName.includes(q) ? 10 : 0) + qTokens.filter((t) => aName.includes(t)).length;
+        const bScore = (bName.includes(q) ? 10 : 0) + qTokens.filter((t) => bName.includes(t)).length;
+        if (bScore !== aScore) return bScore - aScore;
+      }
+      return b.rating - a.rating || a.price - b.price;
+    });
 
-    const dto = formatRestaurant(r, user, avgPrep, matchingDishes.slice(0, 6));
+    const dto = formatRestaurant(r, user, avgPrep, matchingDishes.slice(0, 10));
     if (matchingDishes.length > 0) {
       dto.eta_minutes = Math.min(...matchingDishes.map((d) => d.eta_minutes));
     }

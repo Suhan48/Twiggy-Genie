@@ -82,40 +82,200 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   });
 }
 
-function SafeMessageBody({ text }: { text: string }) {
-  const lines = text.split('\n');
-  return (
-    <div className="space-y-1.5 text-[14px] leading-relaxed text-[#26312c]">
-      {lines.map((line, i) => {
-        if (!line.trim()) return <div key={i} className="h-1" />;
-        if (line.trim().startsWith('- ')) {
-          return (
-            <div key={i} className="flex gap-2 pl-1">
-              <span className="text-[#c4542d] font-bold">·</span>
-              <span>{renderInlineMarkdown(line.trim().slice(2))}</span>
-            </div>
-          );
-        }
-        return <p key={i}>{renderInlineMarkdown(line)}</p>;
-      })}
-    </div>
-  );
+function isTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith('|') && t.endsWith('|') && t.includes('|');
 }
 
-function ActivityAccordion({ calls }: { calls: ToolTraceEntry[] }) {
+function isTableSeparator(line: string): boolean {
+  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(line.trim());
+}
+
+function parseTableCells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim());
+}
+
+function formatSpiceLabel(spice: number): { text: string; tone: string } {
+  if (spice >= 5) return { text: 'Extra hot', tone: 'bg-rose-50 text-rose-700' };
+  if (spice === 4) return { text: 'Hot', tone: 'bg-orange-50 text-[#c4542d]' };
+  if (spice === 3) return { text: 'Spicy', tone: 'bg-amber-50 text-amber-800' };
+  if (spice === 2) return { text: 'Medium', tone: 'bg-stone-100 text-stone-700' };
+  return { text: 'Mild', tone: 'bg-[#e6efe9] text-[#2b6a4b]' };
+}
+
+/**
+ * Renders assistant replies cleanly as warm editorial prose, lists, and sleek rounded
+ * rows if an LLM ever outputs a Markdown table (never raw | pipe | text).
+ */
+function SafeMessageBody({ text }: { text: string }) {
+  const lines = text.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    if (!trimmed) {
+      blocks.push(<div key={`sp_${i}`} className="h-1" />);
+      i++;
+      continue;
+    }
+
+    // Intercept Markdown tables and render them as appetizing editorial cards/rows
+    if (isTableRow(trimmed) && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const headers = parseTableCells(trimmed);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i])) {
+        rows.push(parseTableCells(lines[i]));
+        i++;
+      }
+      const restIdx = headers.findIndex((h) => /restaurant|kitchen|place/i.test(h));
+      const dishIdx = headers.findIndex((h) => /dish|item|name/i.test(h));
+      const priceIdx = headers.findIndex((h) => /price|₹|cost|total/i.test(h));
+      const etaIdx = headers.findIndex((h) => /eta|time|delivery/i.test(h));
+      const spiceIdx = headers.findIndex((h) => /spice/i.test(h));
+
+      blocks.push(
+        <div key={`tbl_${i}`} className="my-2 grid sm:grid-cols-2 gap-2">
+          {rows.map((cells, rIdx) => {
+            const dishName = dishIdx >= 0 ? cells[dishIdx].replace(/\*\*/g, '') : '';
+            const restName =
+              restIdx >= 0 ? cells[restIdx].replace(/\s*\(R\d{3}\)\s*/gi, '').replace(/\*\*/g, '').trim() : '';
+            const price = priceIdx >= 0 ? cells[priceIdx].replace(/[₹*]/g, '').trim() : '';
+            const eta = etaIdx >= 0 ? cells[etaIdx] : '';
+            const spiceNum = spiceIdx >= 0 ? parseInt(cells[spiceIdx], 10) : NaN;
+            if (dishName && restName) {
+              const spiceInfo = Number.isFinite(spiceNum) ? formatSpiceLabel(spiceNum) : null;
+              return (
+                <div
+                  key={rIdx}
+                  className="rounded-xl border border-[#e4ded2] bg-[#faf8f4] p-2.5 flex items-center gap-2.5"
+                >
+                  <img
+                    src={getDishPhoto(dishName)}
+                    alt={dishName}
+                    className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#e4ded2]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12.5px] font-semibold text-[#17211c] truncate">{dishName}</p>
+                    <p className="text-[10.5px] text-[#64695f] truncate">{restName}</p>
+                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                      {price && <span className="text-[11.5px] font-bold text-[#17211c]">₹{price}</span>}
+                      {eta && <span className="text-[10px] text-[#6a7068]">· {eta}</span>}
+                      {spiceInfo && (
+                        <span className={`px-1.5 py-0.2 rounded-full text-[9.5px] font-semibold ${spiceInfo.tone}`}>
+                          {spiceInfo.text}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <div
+                key={rIdx}
+                className="rounded-xl border border-[#e4ded2] bg-[#faf8f4] px-3 py-2 text-xs text-[#26312c]"
+              >
+                {cells
+                  .filter((_, ci) => headers[ci] && !/^#$/.test(headers[ci]))
+                  .map((c, ci) => renderInlineMarkdown(c))
+                  .reduce<React.ReactNode[]>((acc, el, ci) => (ci === 0 ? [el] : [...acc, ' · ', el]), [])}
+              </div>
+            );
+          })}
+        </div>
+      );
+      continue;
+    }
+
+    if (/^#{1,3}\s+/.test(trimmed)) {
+      blocks.push(
+        <p key={`h_${i}`} className="font-display font-semibold text-[14.5px] text-[#17211c] pt-1">
+          {renderInlineMarkdown(trimmed.replace(/^#{1,3}\s+/, ''))}
+        </p>
+      );
+      i++;
+      continue;
+    }
+
+    if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
+      blocks.push(
+        <div key={`li_${i}`} className="flex gap-2 pl-1">
+          <span className="text-[#c4542d] font-bold shrink-0">·</span>
+          <span>{renderInlineMarkdown(trimmed.slice(2))}</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    blocks.push(<p key={`p_${i}`}>{renderInlineMarkdown(raw)}</p>);
+    i++;
+  }
+
+  return <div className="space-y-1.5 text-[14px] leading-relaxed text-[#26312c]">{blocks}</div>;
+}
+
+function ActivityAccordion({
+  calls,
+  engine,
+  latencyMs,
+  streaming,
+}: {
+  calls: ToolTraceEntry[];
+  engine?: string;
+  latencyMs?: number;
+  streaming?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   if (calls.length === 0) return null;
 
+  const totalMs = latencyMs ?? calls.reduce((s, c) => s + (c.duration_ms || 0), 0);
+
   return (
     <div className="mt-1.5 text-[11px] text-[#6a7068]">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1 hover:text-[#17211c] font-medium cursor-pointer"
-      >
-        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        {open ? 'Hide steps' : `See steps (${calls.length})`}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="inline-flex items-center gap-1 hover:text-[#17211c] font-medium cursor-pointer"
+        >
+          {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          {open ? 'Hide tool trace' : `Tool trace (${calls.length})`}
+        </button>
+
+        {/* Compact inline pill preview so tool calls are readable even when collapsed */}
+        <div className="flex flex-wrap items-center gap-1">
+          {calls.map((c, idx) => (
+            <span
+              key={idx}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium border ${
+                c.ok
+                  ? 'bg-[#e6efe9]/60 border-[#cde0d3] text-[#2b6a4b]'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}
+            >
+              {c.ok ? '✓' : '✕'} {c.tool.replace(/_/g, ' ')}
+            </span>
+          ))}
+        </div>
+
+        {!streaming && (totalMs > 0 || engine) && (
+          <span className="text-[10px] text-[#8c918b] ml-auto">
+            {engine ? engine.split(' ')[0] : ''}
+            {engine && totalMs > 0 ? ' · ' : ''}
+            {totalMs > 0 ? `${totalMs}ms` : ''}
+          </span>
+        )}
+      </div>
 
       {open && (
         <div className="mt-1.5 rounded-2xl border border-[#e4ded2] bg-white divide-y divide-[#efebe3] overflow-hidden">
@@ -126,13 +286,22 @@ function ActivityAccordion({ calls }: { calls: ToolTraceEntry[] }) {
               ) : (
                 <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
               )}
-              <div className="min-w-0">
-                <p className="font-semibold text-[#17211c]">
-                  {STEP_LABELS[c.tool] || c.tool.replace(/_/g, ' ')}
-                </p>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-[#17211c]">
+                    {STEP_LABELS[c.tool] || c.tool.replace(/_/g, ' ')}{' '}
+                    <code className="text-[10px] font-mono text-[#7a7f78] font-normal">({c.tool})</code>
+                  </p>
+                  <span className="text-[10px] font-mono text-[#8c918b] shrink-0">{c.duration_ms}ms</span>
+                </div>
                 <p className={`text-[11px] ${c.ok ? 'text-[#6a7068]' : 'text-rose-600'}`}>
                   {c.ok ? c.summary : c.error || c.summary}
                 </p>
+                {c.args && Object.keys(c.args).length > 0 && (
+                  <p className="mt-0.5 text-[10px] font-mono text-[#8c918b] truncate">
+                    args: {JSON.stringify(c.args)}
+                  </p>
+                )}
               </div>
             </div>
           ))}
@@ -370,7 +539,16 @@ export function ChatPanel({
           onCartRefresh();
         } else if (type === 'done') {
           setMessages((prev) =>
-            prev.map((m) => (m.id === botId ? { ...m, streaming: false } : m))
+            prev.map((m) =>
+              m.id === botId
+                ? {
+                    ...m,
+                    streaming: false,
+                    engine: typeof data.engine === 'string' ? data.engine : m.engine,
+                    latency_ms: typeof data.latency_ms === 'number' ? data.latency_ms : m.latency_ms,
+                  }
+                : m
+            )
           );
         } else if (type === 'error') {
           setMessages((prev) =>
@@ -880,40 +1058,80 @@ export function ChatPanel({
                           ) : (
                             <div className="flex items-center gap-2 text-xs text-[#64695f]">
                               <span className="w-2 h-2 rounded-full bg-[#c4542d] animate-pulse-dot" />
-                              Searching options for you…
+                              {msg.tool_calls && msg.tool_calls.length > 0
+                                ? `${STEP_LABELS[msg.tool_calls[msg.tool_calls.length - 1].tool] || 'Working on your request'}…`
+                                : 'Thinking & checking live kitchens…'}
                             </div>
                           )}
 
-                          {/* Inline tappable photo cards when Genie suggests dishes */}
+                          {/* Inline tappable editorial dish cards when Genie suggests dishes */}
                           {msg.candidates && msg.candidates.length > 0 && (
-                            <div className="mt-3.5 grid sm:grid-cols-2 gap-2.5">
-                              {msg.candidates.map((c) => (
-                                <div
-                                  key={c.dish_id}
-                                  className="rounded-xl border border-[#e4ded2] bg-[#faf8f4] p-2.5 flex items-center gap-2.5"
-                                >
-                                  <img
-                                    src={getDishPhoto(c.name, c.cuisine)}
-                                    alt={c.name}
-                                    className="w-14 h-14 rounded-lg object-cover shrink-0 border border-[#e4ded2]"
-                                  />
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-xs font-semibold text-[#17211c] truncate">{c.name}</p>
-                                    <p className="text-[10.5px] text-[#64695f] truncate">{c.restaurant_name}</p>
-                                    <div className="flex items-center justify-between mt-1">
-                                      <span className="text-xs font-bold text-[#17211c]">₹{c.price}</span>
-                                      <button
-                                        type="button"
-                                        disabled={addingId === c.dish_id}
-                                        onClick={() => quickAddDish(c.dish_id)}
-                                        className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-[#17211c] text-white text-[10.5px] font-semibold cursor-pointer"
+                            <div className="mt-3.5 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {msg.candidates.map((c) => {
+                                const spiceBadge = formatSpiceLabel(c.spice_level);
+                                return (
+                                  <div
+                                    key={c.dish_id}
+                                    className="group rounded-2xl border border-[#e4ded2] bg-[#faf8f4] hover:bg-white hover:shadow-sm overflow-hidden transition flex flex-col"
+                                  >
+                                    <div className="relative h-28 overflow-hidden bg-[#efeae0]">
+                                      <img
+                                        src={getDishPhoto(c.name, c.cuisine)}
+                                        alt={c.name}
+                                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                                      />
+                                      <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#17211c]/80 backdrop-blur-xs text-white text-[10px] font-medium">
+                                        {formatEtaRange(c.eta_minutes)}
+                                      </span>
+                                      <span
+                                        className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shadow-xs ${spiceBadge.tone}`}
                                       >
-                                        <Plus className="w-2.5 h-2.5" /> Add
-                                      </button>
+                                        {spiceBadge.text}
+                                      </span>
+                                    </div>
+                                    <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
+                                      <div>
+                                        <div className="flex items-center gap-1.5">
+                                          <span
+                                            className={`w-2.5 h-2.5 rounded-xs border shrink-0 flex items-center justify-center ${
+                                              c.veg_type === 'veg'
+                                                ? 'border-[#2b6a4b]'
+                                                : c.veg_type === 'egg'
+                                                  ? 'border-amber-600'
+                                                  : 'border-rose-600'
+                                            }`}
+                                          >
+                                            <span
+                                              className={`w-1 h-1 rounded-full ${
+                                                c.veg_type === 'veg'
+                                                  ? 'bg-[#2b6a4b]'
+                                                  : c.veg_type === 'egg'
+                                                    ? 'bg-amber-600'
+                                                    : 'bg-rose-600'
+                                              }`}
+                                            />
+                                          </span>
+                                          <p className="text-xs font-semibold text-[#17211c] truncate">{c.name}</p>
+                                        </div>
+                                        <p className="text-[10.5px] text-[#64695f] truncate mt-0.5">
+                                          {c.restaurant_name} · ★{c.rating}
+                                        </p>
+                                      </div>
+                                      <div className="flex items-center justify-between pt-0.5">
+                                        <span className="text-xs font-bold text-[#17211c]">₹{c.price}</span>
+                                        <button
+                                          type="button"
+                                          disabled={addingId === c.dish_id}
+                                          onClick={() => quickAddDish(c.dish_id)}
+                                          className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[#17211c] hover:bg-[#c4542d] text-white text-[10.5px] font-semibold transition cursor-pointer"
+                                        >
+                                          <Plus className="w-2.5 h-2.5" /> Add
+                                        </button>
+                                      </div>
                                     </div>
                                   </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
 
@@ -975,7 +1193,12 @@ export function ChatPanel({
                         </div>
 
                         {msg.tool_calls && msg.tool_calls.length > 0 && (
-                          <ActivityAccordion calls={msg.tool_calls} />
+                          <ActivityAccordion
+                            calls={msg.tool_calls}
+                            engine={msg.engine}
+                            latencyMs={msg.latency_ms}
+                            streaming={msg.streaming}
+                          />
                         )}
 
                         {msg.order_placed && (

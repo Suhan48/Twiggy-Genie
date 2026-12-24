@@ -8,6 +8,7 @@ import {
   Sparkles,
   Store,
   User,
+  Users,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import type { Cart, ChatMessage, Order, SuggestionsPayload, UserProfile } from './types';
@@ -37,7 +38,7 @@ export default function App() {
   const [conversationId, setConversationId] = useState<string>('');
   const [pendingGeniePrompt, setPendingGeniePrompt] = useState<string | undefined>(undefined);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [profileInitialTab, setProfileInitialTab] = useState<'profile' | 'security' | 'inbox' | 'apps'>('profile');
+  const [profileInitialTab, setProfileInitialTab] = useState<'profile' | 'address' | 'security' | 'inbox' | 'apps'>('profile');
   const [groupOpen, setGroupOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
@@ -130,7 +131,8 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => { setProfileInitialTab('profile'); setProfileOpen(true); }}
+            onClick={() => { setProfileInitialTab('address'); setProfileOpen(true); }}
+            title="Set address manually or track live GPS location on map"
             className="hidden md:flex items-center gap-1.5 text-left min-w-0 hover:opacity-75 cursor-pointer pl-4 border-l border-[#e4ded2]"
           >
             <MapPin className="w-3.5 h-3.5 text-[#c4542d] shrink-0" />
@@ -190,6 +192,15 @@ export default function App() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => setGroupOpen(true)}
+            title="Start a shared group order link with friends"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#e4ded2] bg-[#faf8f4] hover:border-[#c4542d] hover:text-[#c4542d] text-xs font-semibold text-[#17211c] cursor-pointer"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Group</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setMobileCartOpen((v) => !v)}
             className="lg:hidden inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#2b6a4b] text-white text-xs font-semibold cursor-pointer"
           >
@@ -247,7 +258,9 @@ export default function App() {
               }}
               onOrderPlaced={async (order) => {
                 setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
-                setCart(await api.getCart());
+                const [nextCart, nextSug] = await Promise.all([api.getCart(), api.getSuggestions()]);
+                setCart(nextCart);
+                setSuggestions(nextSug);
               }}
               onOpenKitchens={() => setTab('kitchens')}
             />

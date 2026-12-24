@@ -31,9 +31,12 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
     const unsub = subscribeOrderStream(order.id, (next) => {
       setOrder(next);
       onUpdate?.(next);
+      if (next.status === 'DELIVERED' || next.status === 'CANCELLED') {
+        unsub();
+      }
     });
     return unsub;
-  }, [order.id, order.status]);
+  }, [order.id]);
 
   const currentIdx = STAGES.findIndex((s) => s.key === order.status);
   const canCancel = !['OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].includes(order.status);
@@ -147,10 +150,32 @@ export function OrderTrackerCard({ initialOrder, compact = false, onUpdate }: Pr
         </div>
       )}
 
-      {order.status_history.length > 0 && (
-        <p className="mt-2 text-[11px] text-[#686b78]">
-          {order.status_history[order.status_history.length - 1].message}
+      {order.status !== 'CANCELLED' && order.status !== 'DELIVERED' && (
+        <p className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-semibold text-[#2b6a4b]">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#2b6a4b] animate-pulse" />
+          Live updates streaming into chat
         </p>
+      )}
+
+      {order.status_history.length > 0 && (
+        <div className="mt-2 space-y-1">
+          <p className="text-[11px] text-[#686b78]">
+            {order.status_history[order.status_history.length - 1].message}
+          </p>
+          {order.status_history.length > 1 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {order.status_history.map((ev, idx) => (
+                <span
+                  key={idx}
+                  className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#f7f5f0] border border-[#e4ded2] text-[#5c635e]"
+                  title={ev.message}
+                >
+                  {ev.status.replace(/_/g, ' ')} · {new Date(ev.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {error && <p className="mt-2 text-[11px] text-rose-600">{error}</p>}

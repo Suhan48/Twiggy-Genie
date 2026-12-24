@@ -3,13 +3,15 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { getDb } from '../db.js';
 import type { UserProfile } from '../auth.js';
-import { detectLlmConfig, runLlmAgent } from './llm.js';
+import { getSmartSuggestions, getUserOrderMemory } from '../commerce.js';
+import { fetchLiveCityWeather } from '../delivery.js';
+import { detectLlmConfig, getCandidateLlmConfigs, runLlmAgent } from './llm.js';
 import { runDeterministicPlanner } from './planner.js';
 import type { AgentEvent, AgentRunResult, ConversationState, McpCallFn, ToolTraceEntry } from './types.js';
 
 export function getActiveEngineLabel(): string {
   const llm = detectLlmConfig();
-  return llm ? `${llm.provider}:${llm.model}` : 'deterministic-planner';
+  return llm ? `${llm.label}:${llm.model}` : 'deterministic-planner';
 }
 
 function loadOrCreateConversation(userId: string, conversationId?: string): {
@@ -24,7 +26,15 @@ function loadOrCreateConversation(userId: string, conversationId?: string): {
       .get(conversationId) as { id: string; user_id: string; state_json: string } | undefined;
     if (row && row.user_id === userId) {
       const msgs = db
-        .prepare("SELECT role, content FROM chat_messages WHERE conversation_id = ? AND role IN ('user','assistant') ORDER BY created_at ASC LIMIT 20")
+        .prepare(
+          `SELECT role, content FROM (
+             SELECT role, content, created_at, rowid
+             FROM chat_messages
+             WHERE conversation_id = ? AND role IN ('user','assistant')
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT 20
+           ) ORDER BY created_at ASC, rowid ASC`
+        )
         .all(row.id) as unknown as Array<{ role: 'user' | 'assistant'; content: string }>;
       return {
         id: row.id,
@@ -50,7 +60,7 @@ export function getConversationMessages(userId: string, conversationId: string) 
     .get(conversationId) as { id: string; user_id: string; title: string; state_json: string } | undefined;
   if (!conv || conv.user_id !== userId) return null;
   const msgs = db
-    .prepare('SELECT id, role, content, meta_json, created_at FROM chat_messages WHERE conversation_id = ? ORDER BY created_at ASC')
+    .prepare('SELECT id, role, content, meta_json, created_at FROM chat_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC')
     .all(conv.id) as unknown as Array<{
     id: string;
     role: string;
@@ -136,14 +146,15 @@ export async function runGenieAgent(params: {
     }
   };
 
-  let runResult: AgentRunResult;
+  let runResult: AgentRunResult | undefined;
   try {
-    const llm = detectLlmConfig();
+    const llmCandidates = getCandidateLlmConfigs();
+    const firstLlm = llmCandidates[0];
     params.emit?.({
       type: 'meta',
       data: {
         conversation_id: conv.id,
-        engine: llm ? `${llm.provider}:${llm.model}` : 'deterministic-planner',
+        engine: firstLlm ? `${firstLlm.label}:${firstLlm.model}` : 'deterministic-planner',
       },
     });
 
@@ -154,26 +165,47 @@ export async function runGenieAgent(params: {
       params.emit?.({ type: 'tool_result', data: entry as unknown as Record<string, unknown> });
     };
 
-    if (llm) {
-      const listed = await client.listTools();
-      try {
-        runResult = await runLlmAgent({
-          llm,
-          user: params.user,
-          message: params.message,
-          history: conv.history,
-          state: conv.state,
-          tools: listed.tools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: (t.inputSchema || { type: 'object', properties: {} }) as Record<string, unknown>,
-          })),
-          callMcp,
-          onToolCall,
-          onToolResult,
-        });
-      } catch (llmErr) {
-        // Transparent fallback if external LLM key is invalid or rate-limited
+    if (llmCandidates.length > 0) {
+      const [listed, liveWeather] = await Promise.all([
+        client.listTools(),
+        fetchLiveCityWeather(params.user.city).catch(() => null),
+      ]);
+      const usual = getUserOrderMemory(params.user).slice(0, 2);
+      const baseSug = getSmartSuggestions(params.user);
+      const contextHint = {
+        meal_slot: baseSug.meal_slot,
+        time_of_day: baseSug.time_of_day,
+        weather: liveWeather || baseSug.weather,
+        usual,
+      };
+      const toolDefs = listed.tools.map((t) => ({
+        name: t.name,
+        description: t.description,
+        inputSchema: (t.inputSchema || { type: 'object', properties: {} }) as Record<string, unknown>,
+      }));
+      const errors: string[] = [];
+      for (const llm of llmCandidates) {
+        try {
+          runResult = await runLlmAgent({
+            llm,
+            user: params.user,
+            message: params.message,
+            history: conv.history,
+            state: conv.state,
+            tools: toolDefs,
+            callMcp,
+            onToolCall,
+            onToolResult,
+            contextHint,
+          });
+          break;
+        } catch (llmErr) {
+          const msg = llmErr instanceof Error ? llmErr.message : String(llmErr);
+          console.warn(`[agent] ${llm.label}:${llm.model} failed: ${msg}`);
+          errors.push(`${llm.label}:${llm.model} -> ${msg.slice(0, 80)}`);
+        }
+      }
+      if (!runResult) {
         runResult = await runDeterministicPlanner({
           user: params.user,
           message: params.message,
@@ -182,7 +214,7 @@ export async function runGenieAgent(params: {
           onToolCall,
           onToolResult,
         });
-        runResult.engine = `deterministic-planner (fallback: ${llmErr instanceof Error ? llmErr.message.slice(0, 60) : 'llm error'})`;
+        runResult.engine = `deterministic-planner (fallback: ${errors.join('; ').slice(0, 120) || 'llm error'})`;
       }
     } else {
       runResult = await runDeterministicPlanner({
