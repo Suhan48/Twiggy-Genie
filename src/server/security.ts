@@ -149,7 +149,13 @@ export function verifySameOriginForCookieAuth(req: Request, res: Response, next:
     try {
       const originHost = new URL(origin).host;
       const reqHost = req.headers.host || '';
-      if (originHost && reqHost && originHost !== reqHost) {
+      const rawFwdHost = req.headers['x-forwarded-host'];
+      const fwdHost = (Array.isArray(rawFwdHost) ? rawFwdHost[0] : rawFwdHost || '')
+        .split(',')[0]
+        .trim();
+      const allowedHost =
+        (reqHost && originHost === reqHost) || (fwdHost && originHost === fwdHost);
+      if (originHost && (reqHost || fwdHost) && !allowedHost) {
         res.status(403).json({
           error: 'CSRF_ORIGIN_MISMATCH',
           message: 'Cross-origin cookie request blocked.',
