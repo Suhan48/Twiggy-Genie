@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { getDb } from '../db.js';
 import type { UserProfile } from '../auth.js';
 import { getSmartSuggestions, getUserOrderMemory } from '../commerce.js';
 import { fetchLiveCityWeather } from '../delivery.js';
+import { createTwiggyMcpServer } from '../mcp.js';
 import { detectLlmConfig, getCandidateLlmConfigs, runLlmAgent } from './llm.js';
 import { runDeterministicPlanner } from './planner.js';
 import type { AgentEvent, AgentRunResult, ConversationState, McpCallFn, ToolTraceEntry } from './types.js';
@@ -106,15 +108,33 @@ export async function runGenieAgent(params: {
   );
 
   const client = new Client({ name: 'twiggy-genie-web-agent', version: '1.0.0' }, { capabilities: {} });
-  const transport = new StreamableHTTPClientTransport(new URL(`${params.mcpBaseUrl.replace(/\/$/, '')}/mcp`), {
-    requestInit: {
-      headers: {
-        Authorization: `Bearer ${params.bearerToken}`,
-      },
-    },
-  });
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  let closeTransport: () => Promise<void>;
 
-  await client.connect(transport);
+  if (isServerless) {
+    // On Vercel serverless, link directly to the identical MCP server in-process to avoid loopback deadlocks.
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const mcpServer = createTwiggyMcpServer(params.user);
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+    closeTransport = async () => {
+      await clientTransport.close().catch(() => {});
+      await serverTransport.close().catch(() => {});
+      await mcpServer.close().catch(() => {});
+    };
+  } else {
+    const transport = new StreamableHTTPClientTransport(new URL(`${params.mcpBaseUrl.replace(/\/$/, '')}/mcp`), {
+      requestInit: {
+        headers: {
+          Authorization: `Bearer ${params.bearerToken}`,
+        },
+      },
+    });
+    await client.connect(transport);
+    closeTransport = async () => {
+      await transport.close().catch(() => {});
+    };
+  }
 
   const callMcp: McpCallFn = async (tool, args) => {
     try {
@@ -228,7 +248,7 @@ export async function runGenieAgent(params: {
     }
   } finally {
     await client.close().catch(() => {});
-    await transport.close().catch(() => {});
+    await closeTransport();
   }
 
   // Persist assistant message & updated state

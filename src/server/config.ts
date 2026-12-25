@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -8,16 +9,30 @@ export const PROJECT_ROOT = path.resolve(__dirname, '../..');
 
 dotenv.config({ path: path.join(PROJECT_ROOT, '.env') });
 
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+function resolveDatasetDir(): string {
+  if (process.env.DATASET_DIR) return path.resolve(process.env.DATASET_DIR);
+  const candidates = [
+    path.join(PROJECT_ROOT, 'data', 'dataset', 'twiggy_genie_v1'),
+    path.join(process.cwd(), 'data', 'dataset', 'twiggy_genie_v1'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(path.join(c, 'restaurants.json'))) return c;
+  }
+  return candidates[0];
+}
+
 export const CONFIG = {
   NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: Number(process.env.PORT || 3001),
   HOST: process.env.HOST || '0.0.0.0',
   DATABASE_PATH: process.env.DATABASE_PATH
     ? path.resolve(process.env.DATABASE_PATH)
-    : path.join(PROJECT_ROOT, 'data', 'twiggy.db'),
-  DATASET_DIR: process.env.DATASET_DIR
-    ? path.resolve(process.env.DATASET_DIR)
-    : path.join(PROJECT_ROOT, 'data', 'dataset', 'twiggy_genie_v1'),
+    : IS_VERCEL
+      ? '/tmp/twiggy.db'
+      : path.join(PROJECT_ROOT, 'data', 'twiggy.db'),
+  DATASET_DIR: resolveDatasetDir(),
   ORDER_SIM_STEP_MS: Number(process.env.ORDER_SIM_STEP_MS || 12000),
   CONFIRMATION_TTL_SECONDS: Number(process.env.CONFIRMATION_TTL_SECONDS || 300),
   HIGH_VALUE_THRESHOLD: Number(process.env.HIGH_VALUE_THRESHOLD || 2000),

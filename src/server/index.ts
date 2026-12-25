@@ -5,7 +5,7 @@ import cors from 'cors';
 import { z } from 'zod';
 import { CONFIG, CITIES } from './config.js';
 import { dispatchEmailVerification, dispatchSmsOtp, fetchLiveCityWeather } from './delivery.js';
-import { getDb } from './db.js';
+import { getDb, initDb } from './db.js';
 import { seedDatabase } from './seed.js';
 import {
   AuthError,
@@ -69,17 +69,20 @@ import { handleMcpRequest } from './mcp.js';
 import { getActiveEngineLabel, getConversationMessages, runGenieAgent } from './agent/index.js';
 import { transcribeAudioBase64 } from './agent/voice.js';
 
-// Initialize DB & idempotently seed dataset on boot if empty
-const db = getDb();
-const restCount = (db.prepare('SELECT COUNT(*) AS cnt FROM restaurants').get() as { cnt: number }).cnt;
-if (restCount === 0) {
-  const res = seedDatabase(db);
-  console.log(
-    `[seed] Seeded ${res.restaurants} restaurants, ${res.dishes} dishes (${res.injectionsFlagged} prompt injections sanitized & flagged).`
-  );
+// Idempotently initialize & seed DB (safe across serverless cold starts)
+function ensureDbSeeded() {
+  const db = getDb();
+  const restCount = (db.prepare('SELECT COUNT(*) AS cnt FROM restaurants').get() as { cnt: number }).cnt;
+  if (restCount === 0) {
+    const res = seedDatabase(db);
+    console.log(
+      `[seed] Seeded ${res.restaurants} restaurants, ${res.dishes} dishes (${res.injectionsFlagged} prompt injections sanitized & flagged).`
+    );
+  }
 }
 
 export function createApp(options: { selfBaseUrl?: string } = {}) {
+  ensureDbSeeded();
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders);
@@ -1180,11 +1183,18 @@ const isEntrypoint =
     path.resolve(process.argv[1]).toLowerCase().endsWith(path.join('server', 'index.js').toLowerCase()));
 
 if (isEntrypoint) {
-  const app = createApp();
-  app.listen(CONFIG.PORT, CONFIG.HOST, () => {
-    console.log(`Twiggy Genie server listening on http://localhost:${CONFIG.PORT}`);
-    console.log(`  MCP endpoint:   http://localhost:${CONFIG.PORT}/mcp`);
-    console.log(`  Eval token API: POST http://localhost:${CONFIG.PORT}/api/eval/token`);
-    console.log(`  Agent engine:   ${getActiveEngineLabel()}`);
-  });
+  initDb()
+    .then(() => {
+      const app = createApp();
+      app.listen(CONFIG.PORT, CONFIG.HOST, () => {
+        console.log(`Twiggy Genie server listening on http://localhost:${CONFIG.PORT}`);
+        console.log(`  MCP endpoint:   http://localhost:${CONFIG.PORT}/mcp`);
+        console.log(`  Eval token API: POST http://localhost:${CONFIG.PORT}/api/eval/token`);
+        console.log(`  Agent engine:   ${getActiveEngineLabel()}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to initialize database:', err);
+      process.exit(1);
+    });
 }

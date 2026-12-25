@@ -59,7 +59,7 @@ async function run() {
 
   if (!baseUrl) {
     CONFIG.ORDER_SIM_STEP_MS = 0;
-    const db = resetDbForTests(':memory:');
+    const db = await resetDbForTests(':memory:');
     seedDatabase(db);
     server = http.createServer(createApp({ selfBaseUrl: 'http://127.0.0.1:0' }));
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));

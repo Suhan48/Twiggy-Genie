@@ -50,7 +50,7 @@ async function withMcpClient<T>(token: string, fn: (client: Client) => Promise<T
 
 before(async () => {
   CONFIG.ORDER_SIM_STEP_MS = 0; // manual deterministic advances in tests
-  const testDb = resetDbForTests(':memory:');
+  const testDb = await resetDbForTests(':memory:');
   const seeded = seedDatabase(testDb);
   assert.equal(seeded.restaurants, 120);
   assert.equal(seeded.dishes, 3000);

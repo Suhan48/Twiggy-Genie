@@ -2,9 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { CONFIG, CITIES } from './config.js';
-import { getDb } from './db.js';
+import { getDb, initDb, type Db } from './db.js';
 import { normalizeAllergens, sanitizeCatalogText } from './guardrails.js';
-import type Database from 'better-sqlite3';
 
 interface RawRestaurant {
   id: string;
@@ -39,7 +38,7 @@ function hashPasswordDemo(password: string): string {
   return `${salt}:${derived}`;
 }
 
-export function seedDatabase(targetDb?: Database.Database): {
+export function seedDatabase(targetDb?: Db): {
   restaurants: number;
   dishes: number;
   injectionsFlagged: number;
@@ -266,8 +265,15 @@ const isDirect =
   process.argv[1] &&
   path.resolve(process.argv[1]).toLowerCase().endsWith(path.join('server', 'seed.ts').toLowerCase());
 if (isDirect) {
-  const result = seedDatabase();
-  console.log(
-    `Seeded Twiggy Genie DB: ${result.restaurants} restaurants, ${result.dishes} dishes, ${result.injectionsFlagged} prompt injections sanitized & flagged.`
-  );
+  initDb()
+    .then(() => {
+      const result = seedDatabase();
+      console.log(
+        `Seeded Twiggy Genie DB: ${result.restaurants} restaurants, ${result.dishes} dishes, ${result.injectionsFlagged} prompt injections sanitized & flagged.`
+      );
+    })
+    .catch((err) => {
+      console.error('Seed failed:', err);
+      process.exit(1);
+    });
 }

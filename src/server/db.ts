@@ -1,23 +1,206 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
-import { CONFIG } from './config.js';
+import initSqlJs, { type SqlJsDatabaseInstance, type SqlJsStatic, type SqlValue } from 'sql.js';
+import { CONFIG, PROJECT_ROOT } from './config.js';
 
-type Db = InstanceType<typeof Database>;
+export interface RunResult {
+  changes: number;
+}
 
+export interface PreparedStatement {
+  run(...params: unknown[]): RunResult;
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+}
+
+export interface Db {
+  exec(sql: string): void;
+  prepare(sql: string): PreparedStatement;
+  close(): void;
+}
+
+function normalizeParams(rawParams: unknown[]): SqlValue[] {
+  const flat =
+    rawParams.length === 1 && Array.isArray(rawParams[0]) ? rawParams[0] : rawParams;
+  return flat.map((v) => {
+    if (v === undefined || v === null) return null;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'bigint') return Number(v);
+    if (typeof v === 'number' || typeof v === 'string' || v instanceof Uint8Array) return v;
+    return String(v);
+  });
+}
+
+const MUTATION_RE = /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|VACUUM|REINDEX|PRAGMA)\b/i;
+const TX_BEGIN_RE = /^\s*BEGIN\b/i;
+const TX_COMMIT_RE = /^\s*(COMMIT|END)\b/i;
+const TX_ROLLBACK_RE = /^\s*ROLLBACK\b/i;
+
+class SqlJsAdapter implements Db {
+  private inTransaction = false;
+  private closed = false;
+
+  constructor(
+    private readonly raw: SqlJsDatabaseInstance,
+    private readonly dbPath: string
+  ) {}
+
+  private persist(): void {
+    if (this.closed || this.dbPath === ':memory:' || this.inTransaction) return;
+    try {
+      const dir = path.dirname(this.dbPath);
+      fs.mkdirSync(dir, { recursive: true });
+      const data = this.raw.export();
+      const tmpPath = `${this.dbPath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpPath, Buffer.from(data));
+      fs.renameSync(tmpPath, this.dbPath);
+    } catch (err) {
+      // Fallback direct write if rename fails on restricted mounts
+      try {
+        fs.writeFileSync(this.dbPath, Buffer.from(this.raw.export()));
+      } catch {
+        console.error('[db persist error]', err);
+      }
+    }
+  }
+
+  exec(sql: string): void {
+    const trimmed = sql.trim();
+    if (!trimmed) return;
+    // Ignore WAL pragma on in-memory WASM SQLite
+    if (/^\s*PRAGMA\s+journal_mode\b/i.test(trimmed)) return;
+
+    if (TX_BEGIN_RE.test(trimmed) && !trimmed.includes(';')) {
+      this.raw.exec(trimmed);
+      this.inTransaction = true;
+      return;
+    }
+    if (TX_COMMIT_RE.test(trimmed) && !trimmed.includes(';')) {
+      this.raw.exec(trimmed);
+      this.inTransaction = false;
+      this.persist();
+      return;
+    }
+    if (TX_ROLLBACK_RE.test(trimmed) && !trimmed.includes(';')) {
+      this.raw.exec(trimmed);
+      this.inTransaction = false;
+      return;
+    }
+
+    this.raw.exec(sql);
+    if (MUTATION_RE.test(trimmed)) {
+      this.persist();
+    }
+  }
+
+  prepare(sql: string): PreparedStatement {
+    const isMutating = MUTATION_RE.test(sql);
+    const self = this;
+    return {
+      run(...rawParams: unknown[]): RunResult {
+        const params = normalizeParams(rawParams);
+        const stmt = self.raw.prepare(sql);
+        try {
+          if (params.length > 0) stmt.bind(params);
+          stmt.step();
+        } finally {
+          stmt.free();
+        }
+        const changes = self.raw.getRowsModified();
+        if (isMutating) {
+          self.persist();
+        }
+        return { changes };
+      },
+      get(...rawParams: unknown[]): unknown {
+        const params = normalizeParams(rawParams);
+        const stmt = self.raw.prepare(sql);
+        try {
+          if (params.length > 0) stmt.bind(params);
+          if (!stmt.step()) return undefined;
+          return stmt.getAsObject();
+        } finally {
+          stmt.free();
+        }
+      },
+      all(...rawParams: unknown[]): unknown[] {
+        const params = normalizeParams(rawParams);
+        const stmt = self.raw.prepare(sql);
+        const rows: unknown[] = [];
+        try {
+          if (params.length > 0) stmt.bind(params);
+          while (stmt.step()) {
+            rows.push(stmt.getAsObject());
+          }
+          return rows;
+        } finally {
+          stmt.free();
+        }
+      },
+    };
+  }
+
+  close(): void {
+    if (this.closed) return;
+    if (!this.inTransaction) {
+      this.persist();
+    }
+    this.closed = true;
+    this.raw.close();
+  }
+}
+
+let _sqlModulePromise: Promise<SqlJsStatic> | null = null;
 let _db: Db | null = null;
 
-export function getDb(): Db {
+function resolveWasmPath(): string | undefined {
+  const candidates = [
+    path.join(PROJECT_ROOT, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+    path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return undefined;
+}
+
+async function loadSqlJs(): Promise<SqlJsStatic> {
+  if (!_sqlModulePromise) {
+    const wasmPath = resolveWasmPath();
+    const config = wasmPath
+      ? { wasmBinary: fs.readFileSync(wasmPath) }
+      : {};
+    _sqlModulePromise = initSqlJs(config);
+  }
+  return _sqlModulePromise;
+}
+
+export async function initDb(): Promise<Db> {
   if (_db) return _db;
-  fs.mkdirSync(path.dirname(CONFIG.DATABASE_PATH), { recursive: true });
-  _db = new Database(CONFIG.DATABASE_PATH);
-  _db.exec('PRAGMA journal_mode = WAL;');
-  _db.exec('PRAGMA foreign_keys = ON;');
-  initSchema(_db);
+  const SQL = await loadSqlJs();
+  const dbPath = CONFIG.DATABASE_PATH;
+  let initialData: Uint8Array | undefined;
+  if (dbPath !== ':memory:' && fs.existsSync(dbPath)) {
+    initialData = fs.readFileSync(dbPath);
+  } else if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const raw = new SQL.Database(initialData);
+  const db = new SqlJsAdapter(raw, dbPath);
+  db.exec('PRAGMA foreign_keys = ON;');
+  initSchema(db);
+  _db = db;
   return _db;
 }
 
-export function resetDbForTests(dbPath: string): Db {
+export function getDb(): Db {
+  if (!_db) {
+    throw new Error('Database not initialized. Call `await initDb()` before accessing getDb().');
+  }
+  return _db;
+}
+
+export async function resetDbForTests(dbPath: string): Promise<Db> {
   if (_db) {
     try {
       _db.close();
@@ -26,12 +209,20 @@ export function resetDbForTests(dbPath: string): Db {
     }
     _db = null;
   }
+  const SQL = await loadSqlJs();
+  let initialData: Uint8Array | undefined;
   if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    if (fs.existsSync(dbPath)) {
+      initialData = fs.readFileSync(dbPath);
+    } else {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
   }
-  _db = new Database(dbPath);
-  _db.exec('PRAGMA foreign_keys = ON;');
-  initSchema(_db);
+  const raw = new SQL.Database(initialData);
+  const db = new SqlJsAdapter(raw, dbPath);
+  db.exec('PRAGMA foreign_keys = ON;');
+  initSchema(db);
+  _db = db;
   return _db;
 }
 
