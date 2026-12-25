@@ -5,7 +5,7 @@
   "outputDirectory": "dist/client",
   "functions": {
     "api/[[...path]].ts": {
-      "includeFiles": "data/dataset/**"
+      "includeFiles": "node_modules/better-sqlite3/**,data/dataset/**"
     }
   },
   "rewrites": [
