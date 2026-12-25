@@ -6,9 +6,20 @@ Built for the **India AI Open Round 2 — AI Engineer (Build)** challenge using 
 
 ---
 
+## Live deployment
+
+- **Web App:** `https://twiggy-geniee.vercel.app/` (frontend on Vercel; `/api/*` and `/mcp` proxy transparently to the single-instance Render backend for persistent sessions, carts, orders, and SSE streaming)
+- **Remote MCP endpoint:** `https://twiggy-geniee.vercel.app/mcp` (`Authorization: Bearer <TOKEN>`)
+- **Eval token API:** `POST https://twiggy-geniee.vercel.app/api/eval/token`
+- **Health check:** `GET https://twiggy-geniee.vercel.app/api/health`
+
+*(Note: the free-tier backend may take ~30–50 seconds to wake after ~15 minutes of inactivity.)*
+
+---
+
 ## Quick start (zero external DB required)
 
-Requires **Node.js >= 22.5** (uses built-in `node:sqlite`; a mirror Postgres schema is included in [`schema.postgres.sql`](./schema.postgres.sql) for Neon / Supabase).
+Requires **Node.js >= 22.5** (uses pure-WebAssembly `sql.js` with zero native build dependencies; a mirror Postgres schema is included in [`schema.postgres.sql`](./schema.postgres.sql) for Neon / Supabase).
 
 ```bash
 npm install
@@ -33,7 +44,7 @@ Twiggy Genie implements real security and verification controls while clearly di
 | Email & SMS OTP delivery | **Simulated** (until `SMTP_HOST` / `SMS_GATEWAY_URL` are set) | Dispatched to the in-app **Simulated Inbox** tagged `SIMULATED` |
 | Order status lifecycle | **Simulated** | Timer-driven simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) + manual advance button |
 | Checkout payments | **Simulated** | `UPI (Sim)`, `Card (Sim)` (`REFUNDED_SIM` on cancel), or `COD` — no real money charged |
-| Weather & travel ETA | **Simulated** | City weather advisories and Haversine-based travel ETA formula |
+| Weather & travel ETA | **Live + Simulated** | Open-Meteo live city weather advisories (with fallback) and Haversine-based travel ETA formula (`prep_minutes + travel_minutes`) |
 | Agent reasoning brain | **Live LLM or Simulated Planner** | Uses `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` when set, otherwise `deterministic-planner` |
 
 For development with hot reload:
@@ -49,8 +60,8 @@ npm run dev
 
 Copy `.env.example` to `.env` and set any one key to run live LLM tool-calling over `/mcp`:
 
-- `GEMINI_API_KEY` (default model: `gemini-2.5-flash`)
-- `GROQ_API_KEY` (`llama-3.3-70b-versatile`)
+- `GEMINI_API_KEY` (default model: `gemini-3.5-flash-lite`)
+- `GROQ_API_KEY` (default model: `qwen/qwen3.8-27b`, with automatic failover to `openai/gpt-oss-120b` / `openai/gpt-oss-20b`)
 - `OPENROUTER_API_KEY` (`openai/gpt-4o-mini`)
 - `OPENAI_API_KEY` (`gpt-4o-mini`)
 
@@ -63,7 +74,7 @@ Without an API key, Genie uses the deterministic multi-turn English/Hinglish pla
 Create a fresh isolated user and Bearer token via `POST /api/eval/token`:
 
 ```bash
-curl -X POST http://localhost:3001/api/eval/token \
+curl -X POST https://twiggy-geniee.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{
     "diet": "veg",
@@ -107,7 +118,7 @@ Remote MCP endpoint (stateless **Streamable HTTP**): `POST /mcp` with `Authoriza
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://localhost:3001/mcp",
+      "url": "https://twiggy-geniee.vercel.app/mcp",
       "headers": {
         "Authorization": "Bearer twg_YOUR_TOKEN"
       }
@@ -122,7 +133,7 @@ Remote MCP endpoint (stateless **Streamable HTTP**): `POST /mcp` with `Authoriza
 npx @modelcontextprotocol/inspector
 ```
 
-Select **Streamable HTTP**, set URL to `http://localhost:3001/mcp`, and add header `Authorization: Bearer twg_YOUR_TOKEN`.
+Select **Streamable HTTP**, set URL to `https://twiggy-geniee.vercel.app/mcp` (or `http://localhost:3001/mcp` locally), and add header `Authorization: Bearer twg_YOUR_TOKEN`.
 
 ### Exposed MCP tools
 
