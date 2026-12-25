@@ -81,34 +81,55 @@ const CUISINE_KEYWORDS: Array<[RegExp, string]> = [
 ];
 
 const DISH_KEYWORDS = [
+  'paneer butter masala',
   'paneer biryani',
   'chicken biryani',
   'mutton biryani',
   'egg biryani',
   'hyderabadi chicken biryani',
+  'schezwan fried rice',
   'egg fried rice',
   'veg fried rice',
+  'hakka noodles',
+  'veg manchurian',
   'prawn curry',
   'prawns',
   'butter chicken',
+  'rogan josh',
   'kadai paneer',
   'chilli paneer',
   'palak paneer',
-  'masala dosa',
+  'paneer tikka',
+  'malai kofta',
+  'chana masala',
+  'rajma chawal',
+  'chole bhature',
   'mysore masala dosa',
+  'masala dosa',
   'idli sambar',
   'medu vada',
   'rava upma',
+  'lemon rice',
+  'pav bhaji',
   'bhel puri',
   'pani puri',
+  'sprouts chaat',
+  'dabeli',
+  'poha',
   'gulab jamun',
   'rasmalai',
+  'fruit custard',
   'aloo paratha',
   'dal makhani',
   'dal tadka',
+  'dal fry',
   'chicken kathi roll',
   'kathi roll',
   'chettinad chicken',
+  'chicken tikka',
+  'fish curry',
+  'mutton curry',
+  'masala chai',
   'biryani',
   'paneer',
   'dosa',
@@ -215,7 +236,7 @@ function extractQuantity(lower: string): number {
   return 1;
 }
 
-function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
+export function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
   const raw = text.trim();
   const lower = normalizeTextForNlu(raw);
 
@@ -360,9 +381,15 @@ function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
   const nonVegMentioned = /\b(non[\s-]?veg(?:etarian)?|meat|chicken|mutton|fish|prawn|shrimp|crab|lobster)\b/i.test(lower);
   const jainMentioned = /\b(jain|bina pyaz|no onion|no garlic|no root)\b/i.test(lower);
 
-  // Detect multi-item ordering (veg, Jain, egg, or non-veg — e.g. "order masala dosa and idli sambar", "order 2 different veg items")
+  // Dynamic catalog match for restaurant names, IDs & multi-item dish matching
+  const catalog = getDistinctCatalogNames();
+
+  // Detect multi-item ordering (veg, Jain, egg, or non-veg — e.g. "order masala dosa and idli sambar", "order butter chicken and rogan josh", "order 2 different veg items")
+  const allDishTerms = Array.from(
+    new Set([...catalog.dishes.filter((d) => d.length >= 4), ...DISH_KEYWORDS])
+  ).sort((a, b) => b.length - a.length);
   const matchedDishes: string[] = [];
-  for (const dk of DISH_KEYWORDS) {
+  for (const dk of allDishTerms) {
     const esc = dk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`\\b${esc}s?\\b`, 'i').test(lower)) {
       if (!matchedDishes.some((existing) => existing.includes(dk))) {
@@ -370,7 +397,7 @@ function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
       }
     }
   }
-  const hasAndConnector = /\b(and|plus|\+|&|along with|with)\b/i.test(lower);
+  const hasAndConnector = /\b(and|plus|\+|&|along with|with)\b|,/i.test(lower);
   const multiCountMatch = lower.match(
     /\b(2|two|3|three|couple of|both)\s+(?:different\s+|distinct\s+)?(?:(?:non[\s-]?veg(?:etarian)?|veg(?:etarian)?|pure\s+veg|jain|egg|healthy|spicy|mild|light|sweet)\s+)?(?:items?|dishes?|things?|options?|meals?)\b/i
   );
@@ -391,8 +418,6 @@ function parseUserIntent(text: string, state: ConversationState): ParsedIntent {
     }
   }
 
-  // Dynamic catalog match for restaurant names & IDs
-  const catalog = getDistinctCatalogNames();
   let restaurantQuery: string | undefined;
   const restIdMatch = raw.match(/\b(R\d{3})\b/i);
   if (restIdMatch) {
@@ -1381,10 +1406,12 @@ export async function runDeterministicPlanner(params: {
     const wantVeg = !wantNonVeg && (intent.vegMentioned || user.diet === 'veg');
     const wantJain = intent.jainMentioned || user.diet === 'jain';
     const targetCount = Math.min(Math.max(intent.multiItemCount || 2, 2), 3);
+    const hasSpecificDishes = intent.multiDishQueries.length >= 2;
     const baseArgs: Record<string, unknown> = {
       city: user.city,
       open_only: true,
       limit: 20,
+      ...(hasSpecificDishes ? { query: intent.multiDishQueries[0] } : {}),
       ...(wantNonVeg ? { nonveg_only: true } : {}),
       ...(wantVeg ? { veg_only: true } : {}),
       ...(wantJain ? { jain_only: true } : {}),
@@ -1393,23 +1420,34 @@ export async function runDeterministicPlanner(params: {
       ...(intent.isLessSpicy || intent.isLight ? { max_spice: 2 } : {}),
       ...(effectiveAllergens.length > 0 ? { exclude_allergens: effectiveAllergens } : {}),
     };
-    const sRes = await invoke('search_restaurants', baseArgs, (d) =>
+    let sRes = await invoke('search_restaurants', baseArgs, (d) =>
       `Found ${d.count ?? 0} kitchen(s) for multi-item order`
     );
-    const rests = (sRes.data?.restaurants as RestaurantDTO[]) || [];
+    let rests = (sRes.data?.restaurants as RestaurantDTO[]) || [];
+
+    // If specific dish query returned 0 (e.g. diet/allergen conflict), retry broadly for fallback check only if not asking for forbidden non-veg
+    if (rests.length === 0 && hasSpecificDishes && !(intent.nonVegMentioned && user.diet !== 'nonveg')) {
+      const broadArgs = { ...baseArgs };
+      delete broadArgs.query;
+      sRes = await invoke('search_restaurants', broadArgs, (d) =>
+        `Found ${d.count ?? 0} kitchen(s) in ${user.city}`
+      );
+      rests = (sRes.data?.restaurants as RestaurantDTO[]) || [];
+    }
 
     // Score each open restaurant by how many distinct requested dishes (or safe distinct items) it carries
     let bestRest: RestaurantDTO | null = null;
     let bestPicks: DishDTO[] = [];
+    let bestExactHits = 0;
+    let bestMissing: string[] = [];
     let bestMultiScore = -1;
 
-    for (const r of rests) {
-      const safe = (r.matching_dishes || []).filter((d) => d.safe_for_user);
-      if (safe.length < targetCount) continue;
-
+    const scoreMenu = (r: RestaurantDTO, safe: DishDTO[]) => {
       const picks: DishDTO[] = [];
+      const missing: string[] = [];
+      let exactHits = 0;
       let score = r.rating * 2;
-      if (intent.multiDishQueries.length >= 2) {
+      if (hasSpecificDishes) {
         for (const dq of intent.multiDishQueries) {
           const hit = safe.find(
             (d) =>
@@ -1418,15 +1456,20 @@ export async function runDeterministicPlanner(params: {
           );
           if (hit) {
             picks.push(hit);
-            score += 50;
+            exactHits += 1;
+            score += 100;
+          } else {
+            missing.push(dq);
           }
         }
-        // Fill up to targetCount distinct dishes from same restaurant if one wasn't on the menu
-        for (const d of safe) {
-          if (picks.length >= targetCount) break;
-          if (!picks.some((p) => p.name.split('(')[0].trim() === d.name.split('(')[0].trim())) {
-            picks.push(d);
-            score += 10;
+        // Only fill missing slots if at least one exact requested dish matched at this restaurant
+        if (exactHits > 0) {
+          for (const d of safe) {
+            if (picks.length >= targetCount) break;
+            if (!picks.some((p) => p.name.split('(')[0].trim() === d.name.split('(')[0].trim())) {
+              picks.push(d);
+              score += 5;
+            }
           }
         }
       } else {
@@ -1438,15 +1481,39 @@ export async function runDeterministicPlanner(params: {
           }
         }
       }
-
       if (picks.length >= targetCount && score > bestMultiScore) {
         bestMultiScore = score;
         bestRest = r;
         bestPicks = picks;
+        bestExactHits = exactHits;
+        bestMissing = missing;
+      }
+    };
+
+    for (const r of rests) {
+      const safe = (r.matching_dishes || []).filter((d) => d.safe_for_user);
+      scoreMenu(r, safe);
+    }
+
+    // When specific dishes are requested and matching_dishes didn't have ALL of them, inspect full menus via get_menu
+    if (hasSpecificDishes && bestExactHits < intent.multiDishQueries.length) {
+      for (const r of rests.slice(0, 8)) {
+        const mRes = await invoke(
+          'get_menu',
+          { restaurant_id: r.id, safe_only: true },
+          (d, ok) => (ok ? `Checked full menu at ${r.name} (${d.safe_dishes ?? 0} safe)` : `Menu check failed`)
+        );
+        if (mRes.ok) {
+          const restDto = (mRes.data.restaurant as RestaurantDTO) || r;
+          const safeDishes = (mRes.data.dishes as DishDTO[]) || [];
+          scoreMenu(restDto, safeDishes);
+          if (bestExactHits >= intent.multiDishQueries.length) break;
+        }
       }
     }
 
     if (bestRest && bestPicks.length >= 2) {
+      const chosenRest: RestaurantDTO = bestRest;
       let allAdded = true;
       for (let i = 0; i < bestPicks.length; i++) {
         const d = bestPicks[i];
@@ -1463,8 +1530,8 @@ export async function runDeterministicPlanner(params: {
       }
       if (allAdded) {
         cartUpdated = true;
-        state.last_restaurant_id = bestRest.id;
-        state.last_restaurant_name = bestRest.name;
+        state.last_restaurant_id = chosenRest.id;
+        state.last_restaurant_name = chosenRest.name;
         state.last_dish_id = bestPicks[bestPicks.length - 1].id;
         state.last_dish_name = bestPicks[bestPicks.length - 1].name;
         const prevRes = await invoke('preview_order', {}, (d, ok) =>
@@ -1477,9 +1544,13 @@ export async function runDeterministicPlanner(params: {
           state.pending_requires_high_value_ack = preview.requires_high_value_ack;
           state.high_value_acknowledged_once = false;
           const kindLabel = wantNonVeg ? 'non-veg ' : wantJain ? 'Jain ' : wantVeg ? 'veg ' : '';
-          reply = `I added **${bestPicks.length} ${kindLabel}items** from **${bestRest.name}**:\n${bestPicks
+          const missingNote =
+            bestMissing.length > 0
+              ? `\n*(Note: no single open kitchen in ${user.city} carried **${bestMissing.join(', ')}** together with your other item, so I paired it with a safe dish from the same kitchen.)*\n`
+              : '';
+          reply = `I added **${bestPicks.length} ${kindLabel}items** from **${chosenRest.name}**:\n${bestPicks
             .map((p) => `- **${p.name}** (${p.veg_type}${p.jain_friendly ? ', Jain' : ''}, spice ${p.spice_level}/5, ₹${p.price})`)
-            .join('\n')}\n\n${formatPreviewReply(preview)}`;
+            .join('\n')}\n${missingNote}\n${formatPreviewReply(preview)}`;
           return finalize();
         }
       }

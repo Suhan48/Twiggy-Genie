@@ -1,6 +1,7 @@
 import { CONFIG } from '../config.js';
 import type { UserProfile } from '../auth.js';
 import type { DishDTO, OrderDTO, OrderPreviewDTO, RestaurantDTO } from '../commerce.js';
+import { parseUserIntent, runDeterministicPlanner } from './planner.js';
 import type {
   AgentRunResult,
   CandidateDish,
@@ -876,6 +877,32 @@ export async function runLlmAgent(params: {
           };
         }
       }
+    }
+  }
+
+  // Exact transactional multi-item ordering (veg, Jain, egg, or non-veg) via real MCP tools
+  // Guarantees ALL requested dishes are added from one open kitchen without relying on flaky small-model tool loops
+  const multiIntent = parseUserIntent(message, state);
+  if (
+    multiIntent.isMultiItemOrder &&
+    multiIntent.wantsOrderAction &&
+    !multiIntent.isBrowseQuery &&
+    !multiIntent.isMenuQuery &&
+    !multiIntent.isClosedListQuery &&
+    !multiIntent.isCatalogStatsQuery &&
+    !multiIntent.isRestaurantInfoQuery &&
+    !multiIntent.isSwap
+  ) {
+    const multiRes = await runDeterministicPlanner({
+      user,
+      message,
+      state,
+      callMcp,
+      onToolCall: params.onToolCall,
+      onToolResult: params.onToolResult,
+    });
+    if (multiRes.cart_updated || multiRes.preview) {
+      return multiRes;
     }
   }
 

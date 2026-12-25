@@ -114,8 +114,8 @@ export default function App() {
   return (
     <div className="h-screen flex flex-col bg-[#f7f5f0] overflow-hidden">
       {/* Original editorial header */}
-      <header className="h-16 shrink-0 bg-white border-b border-[#e4ded2] px-4 md:px-6 flex items-center justify-between gap-3 z-20">
-        <div className="flex items-center gap-5 min-w-0">
+      <header className="h-16 shrink-0 bg-white border-b border-[#e4ded2] px-4 md:px-6 flex items-center justify-between gap-2 md:gap-3 z-20">
+        <div className="flex items-center gap-3 lg:gap-5 min-w-0 flex-1 overflow-hidden">
           <button
             type="button"
             onClick={() => setTab('genie')}
@@ -133,22 +133,22 @@ export default function App() {
             type="button"
             onClick={() => { setProfileInitialTab('address'); setProfileOpen(true); }}
             title="Set address manually or track live GPS location on map"
-            className="hidden md:flex items-center gap-1.5 text-left min-w-0 hover:opacity-75 cursor-pointer pl-4 border-l border-[#e4ded2]"
+            className="hidden md:flex items-center gap-1.5 text-left min-w-0 max-w-full overflow-hidden hover:opacity-75 cursor-pointer pl-3 lg:pl-4 border-l border-[#e4ded2]"
           >
             <MapPin className="w-3.5 h-3.5 text-[#c4542d] shrink-0" />
-            <div className="min-w-0 leading-tight">
+            <div className="min-w-0 leading-tight overflow-hidden">
               <div className="flex items-center gap-1">
-                <span className="text-xs font-semibold text-[#17211c]">{user.city}</span>
-                <ChevronDown className="w-3 h-3 text-[#64695f]" />
+                <span className="text-xs font-semibold text-[#17211c] truncate">{user.city}</span>
+                <ChevronDown className="w-3 h-3 text-[#64695f] shrink-0" />
               </div>
-              <p className="text-[11px] text-[#64695f] truncate max-w-[200px]">
+              <p className="text-[11px] text-[#64695f] truncate hidden lg:block max-w-[160px] xl:max-w-[220px]">
                 {user.address}
               </p>
             </div>
           </button>
         </div>
 
-        <nav className="inline-flex items-center rounded-full bg-[#f7f5f0] border border-[#e4ded2] p-1" aria-label="Primary">
+        <nav className="inline-flex items-center rounded-full bg-[#f7f5f0] border border-[#e4ded2] p-1 shrink-0" aria-label="Primary">
           <button
             type="button"
             onClick={() => setTab('genie')}
@@ -189,7 +189,7 @@ export default function App() {
           </button>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 justify-end flex-1">
           <button
             type="button"
             onClick={() => setGroupOpen(true)}
