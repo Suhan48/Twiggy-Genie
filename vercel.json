@@ -1,11 +1,16 @@
 {
   "version": 2,
   "installCommand": "npm install",
-  "buildCommand": "npm run build:client",
+  "buildCommand": "npm run vercel-build",
   "outputDirectory": "dist/client",
+  "functions": {
+    "api/[[...path]].ts": {
+      "includeFiles": "data/dataset/**"
+    }
+  },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/[[...path]]" },
     { "source": "/mcp", "destination": "/api/[[...path]]" },
-    { "source": "/((?!_next).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|mcp|_next|assets/|images/).*)", "destination": "/index.html" }
   ]
 }
