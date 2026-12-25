@@ -1,21 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import Database from 'better-sqlite3';
 import { CONFIG } from './config.js';
 
-let _db: DatabaseSync | null = null;
+type Db = InstanceType<typeof Database>;
 
-export function getDb(): DatabaseSync {
+let _db: Db | null = null;
+
+export function getDb(): Db {
   if (_db) return _db;
   fs.mkdirSync(path.dirname(CONFIG.DATABASE_PATH), { recursive: true });
-  _db = new DatabaseSync(CONFIG.DATABASE_PATH);
+  _db = new Database(CONFIG.DATABASE_PATH);
   _db.exec('PRAGMA journal_mode = WAL;');
   _db.exec('PRAGMA foreign_keys = ON;');
   initSchema(_db);
   return _db;
 }
 
-export function resetDbForTests(dbPath: string): DatabaseSync {
+export function resetDbForTests(dbPath: string): Db {
   if (_db) {
     try {
       _db.close();
@@ -27,20 +29,20 @@ export function resetDbForTests(dbPath: string): DatabaseSync {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
-  _db = new DatabaseSync(dbPath);
+  _db = new Database(dbPath);
   _db.exec('PRAGMA foreign_keys = ON;');
   initSchema(_db);
   return _db;
 }
 
-function addColumnIfMissing(db: DatabaseSync, table: string, column: string, definition: string): void {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>;
+function addColumnIfMissing(db: Db, table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
 
-export function initSchema(db: DatabaseSync): void {
+export function initSchema(db: Db): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,

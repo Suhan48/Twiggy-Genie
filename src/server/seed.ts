@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { CONFIG, CITIES } from './config.js';
 import { getDb } from './db.js';
 import { normalizeAllergens, sanitizeCatalogText } from './guardrails.js';
-import { DatabaseSync } from 'node:sqlite';
+import type Database from 'better-sqlite3';
 
 interface RawRestaurant {
   id: string;
@@ -39,7 +39,7 @@ function hashPasswordDemo(password: string): string {
   return `${salt}:${derived}`;
 }
 
-export function seedDatabase(targetDb?: DatabaseSync): {
+export function seedDatabase(targetDb?: Database.Database): {
   restaurants: number;
   dishes: number;
   injectionsFlagged: number;
