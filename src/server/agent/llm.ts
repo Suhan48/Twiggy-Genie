@@ -880,11 +880,12 @@ export async function runLlmAgent(params: {
     }
   }
 
-  // Exact transactional multi-item ordering (veg, Jain, egg, or non-veg) via real MCP tools
-  // Guarantees ALL requested dishes are added from one open kitchen without relying on flaky small-model tool loops
+  // Exact transactional multi-item ordering & "order my usual" reorder via real MCP tools
+  // Guarantees ALL requested dishes are added from one open kitchen (or top usual is previewed) without relying on flaky small-model tool loops
   const multiIntent = parseUserIntent(message, state);
+  const isUsualOrder = multiIntent.isUsual && multiIntent.wantsOrderAction && !multiIntent.isBrowseQuery;
   if (
-    multiIntent.isMultiItemOrder &&
+    (isUsualOrder || multiIntent.isMultiItemOrder) &&
     multiIntent.wantsOrderAction &&
     !multiIntent.isBrowseQuery &&
     !multiIntent.isMenuQuery &&
@@ -901,7 +902,7 @@ export async function runLlmAgent(params: {
       onToolCall: params.onToolCall,
       onToolResult: params.onToolResult,
     });
-    if (multiRes.cart_updated || multiRes.preview) {
+    if (multiRes.cart_updated || multiRes.preview || isUsualOrder) {
       return multiRes;
     }
   }
