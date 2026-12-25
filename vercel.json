@@ -1,18 +1,11 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
   "installCommand": "npm install",
   "buildCommand": "./node_modules/.bin/vite build",
   "outputDirectory": "dist/client",
-  "functions": {
-    "api/[[...path]].ts": {
-      "runtime": "nodejs22.x",
-      "maxDuration": 60,
-      "includeFiles": "data/dataset/**"
-    }
-  },
   "rewrites": [
-    { "source": "/mcp", "destination": "/api/mcp" },
-    { "source": "/api/mcp/(.*)", "destination": "/api/mcp/$1" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/api/(.*)", "destination": "/api/[[...path]]" },
+    { "source": "/mcp", "destination": "/api/[[...path]]" },
+    { "source": "/((?!_next).*)", "destination": "/index.html" }
   ]
 }
